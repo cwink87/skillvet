@@ -1,0 +1,12 @@
+[tools]
+go = "1.27.4"
+golangci-lint = "2.16.0"
+
+[tasks.test]
+run = "go test ./..."
+
+[tasks.lint]
+run = "golangci-lint run"
+
+[tasks.build]
+run = "go build -o skillcheck ./cmd/skillcheck"

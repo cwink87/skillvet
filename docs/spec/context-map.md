@@ -1,0 +1,57 @@
+# Context Map
+
+## Repository facts
+
+- Repository is greenfield for Go: no `go.mod`, no `.go` files, no tests, no `mise.toml`.
+- Existing content: `docs/agent-skill-authoring-research.md`, `docs/ai-coding-agent-workflow-research.md`, `.agents/skills/idea-to-implementation/`, `docs/spec/` (this spec set).
+- Git status baseline before implementation: deleted `ai-coding-agent-workflow-research.md` (root), untracked `.agents/`, `docs/`. Implementation must not touch these unrelated paths.
+- `mise` version: `2026.12.2 linux-x64`.
+- Available mise tools (installed): `go 1.27.4`, `golangci-lint 2.15.0` and `2.16.0`; no repo-level `mise.toml` yet, so `mise` shims report "No version is set for shim: go" until config exists.
+- Build/test commands after setup:
+  - `mise exec -- go test ./...`
+  - `mise exec -- go vet ./...`
+  - `mise exec -- go build ./...`
+  - `mise exec -- golangci-lint run`
+  - mise tasks: `mise run test`, `mise run lint`, `mise run build`.
+
+## External grounding
+
+- Agent Skills spec: https://agentskills.io/specification (and `docs/specification.mdx` in upstream repo).
+  - Required `SKILL.md`, YAML frontmatter + Markdown body.
+  - Fields: `name`, `description`, `license`, `compatibility`, `metadata`, `allowed-tools`.
+  - Constraints: name 1–64, lowercase alphanumeric + hyphens, no leading/trailing/consecutive hyphens, match parent dir; description 1–1024 non-empty; compatibility 1–500; metadata map string→string; allowed-tools space-separated string (experimental).
+  - Recommendations: description what/when, progressive disclosure (<500 lines, <5000 tokens), one-level-deep file references, relative paths from skill root, optional dirs conventions.
+- Reference validator `skills-ref` (upstream `skills-ref/src/skills_ref/{validator,parser,cli}.py`):
+  - Rejects unknown fields (aligns with our R3).
+  - Accepts Unicode names + NFKC normalization, accepts lowercase `skill.md`, coerces metadata values to strings — conflicts resolved by user decisions: ASCII-only, require `SKILL.md`, strict string metadata.
+  - Accepts `SKILL.md` file path argument — out of scope (directories only).
+- clig.dev guidelines applied: `--help`/`-h` everywhere, concise help on missing args, stdout/stderr separation, standard flags (`--json`, `-q/--quiet`, `--no-color`, `--version`), exit-code mapping, no catch-all/abbreviations, `--` terminator, color auto-detection with `NO_COLOR`/`TERM=dumb`/`--no-color`, support URL, no prompts.
+
+## Files, functions, and tests the change will touch
+
+| Path | Symbol / API | Role in change | Evidence |
+|------|--------------|----------------|----------|
+| `mise.toml` | `[tools]`, `[tasks]` | Pin Go 1.27.4 and golangci-lint 2.16.0; define test/lint/build tasks | `mise ls` shows installed versions; user constraint |
+| `.golangci.yml` | linter config | Keep lint deterministic and enable vet/gofmt checks | R16 |
+| `go.mod`, `go.sum` | module `github.com/cwink/skillcheck` | Go module and code dependencies | R16.2 |
+| `internal/skill/types.go` | `Finding`, `Result`, code constants | Public validation result model | R11, R14, R15 |
+| `internal/skill/parse.go` | `parseSkillMD` | Frontmatter delimiter extraction, CRLF normalization, YAML mapping parse, body extraction | R2 |
+| `internal/skill/validate.go` | `Validate(path string) Result` | Path checks, field rules, warnings, reference scan | R1–R10 |
+| `internal/skill/validate_test.go` | requirement tests `TestR1_*`…`TestR10_*` | Fail-to-pass acceptance tests for validator behavior | AC1–AC11, AC18 |
+| `internal/cli/run.go` | `Run(args []string, opts Options) int` | Command dispatch, help/version, flags, human/JSON output, color/quiet, exit-code aggregation | R11–R15 |
+| `internal/cli/run_test.go` | requirement tests `TestR11_*`…`TestR15_*` | Fail-to-pass acceptance tests for CLI behavior | AC12–AC18 |
+| `cmd/skillcheck/main.go` | `main` | Wire `os.Args`, stdout/stderr, env, TTY detection into `cli.Run` | R13, R14 |
+| `README.md` | docs | Usage, exit codes, output contracts, rule/warning codes, non-goals | R17 |
+
+## Existing tests relevant to the change
+
+- None (greenfield). New tests are requirement-driven and must fail before implementation.
+
+## Conflicts between spec and repository/external sources
+
+- Spec says `SKILL.md`; reference validator accepts `skill.md`. Resolved: require `SKILL.md` (Q7).
+- Spec says "unicode lowercase alphanumeric (`a-z`, `0-9`)"; reference accepts Unicode + NFKC. Resolved: ASCII-only, no normalization (Q5, A1).
+- Spec says metadata is string→string; reference coerces values to strings. Resolved: strict error on non-string values (A2).
+- Spec says `1-500 characters` for compatibility; reference only enforces max. Resolved: enforce 1–500 (Q/A4).
+- Spec's recommendations are partly subjective; resolved: only objective warnings (Q8, A6, A7).
+- Reference CLI sends validation errors to stderr and supports file paths; resolved: reports to stdout and directories only (Q9, Q11).

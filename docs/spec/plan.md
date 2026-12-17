@@ -1,0 +1,203 @@
+# Implementation Plan — skillcheck
+
+**Approach:** TDD. For each task, write requirement-named acceptance tests first, run them to confirm failure, then implement until green. Tests assert behavior at the validator and CLI boundaries, not internal implementation.
+
+**Dependencies (Go modules, not mise binaries):**
+- `github.com/spf13/cobra` for commands/help/flag parsing/suggestions.
+- `gopkg.in/yaml.v3` for YAML parsing (verify duplicate-key rejection; add explicit detection if needed).
+
+**Layout:**
+- `internal/skill`: validation model, parser, rules, reference warnings.
+- `internal/cli`: `Run(args []string, opts Options) int` with injectable stdout/stderr/env/TTY for black-box CLI tests; `Options{Stdout, Stderr io.Writer; Getenv func(string) string; StdoutIsTTY bool}`.
+- `cmd/skillcheck/main.go`: thin wiring to `os.Args`, `os.Stdout/Stderr`, `os.Getenv`, TTY detection via `os.Stdout.Stat()`.
+
+---
+
+## Block 1 — Tooling + validator core (R1–R10, R16.1–R16.3)
+
+### Task 1.1 — Tooling scaffold, path checks, `SKILL.md` framing (R1, R2, R16)
+
+**Declared file scope:**
+- `mise.toml`
+- `.golangci.yml`
+- `go.mod`
+- `go.sum`
+- `internal/skill/validate_test.go` (tests first)
+- `internal/skill/types.go`
+- `internal/skill/parse.go`
+- `internal/skill/validate.go`
+
+**Tests written first (must fail before implementation):**
+- `TestR1_Path_NotFound_IsIOFailure`
+- `TestR1_Path_NotDirectory_IsIOFailure`
+- `TestR1_SkillMD_Missing_MentionsSKILLMD`
+- `TestR1_SkillMD_LowercaseOnly_RejectedWithRenameHint`
+- `TestR1_SkillMD_Unreadable_IsIOFailure` (skip if euid 0)
+- `TestR1_OptionalDirsAndFiles_Allowed`
+- `TestR1_ParentDirName_UsesAbsoluteCleanedPath`
+- `TestR2_Frontmatter_Missing`
+- `TestR2_Frontmatter_Unclosed`
+- `TestR2_Frontmatter_InvalidYAML`
+- `TestR2_Frontmatter_DuplicateKey_InvalidYAML`
+- `TestR2_Frontmatter_NotMapping` (empty, sequence, scalar)
+- `TestR2_CRLF_Accepted`
+- `TestR2_EmptyBody_Allowed`
+- `TestR2_ParseFailure_SuppressesFieldChecks`
+
+**Fail-to-pass check:** `mise exec -- go test ./internal/skill` fails (missing package/symbols or failing assertions) before implementation; passes after.
+
+**Implementation notes:**
+- `mise.toml`: `[tools] go = "1.27.4"`, `golangci-lint = "2.16.0"`; tasks `test = "go test ./..."`, `lint = "golangci-lint run"`, `build = "go build -o skillcheck ./cmd/skillcheck"` (writes `./skillcheck`).
+- `.golangci.yml`: enable `govet`, `errcheck`, `staticcheck`, `gofmt`/`goimports`-equivalent checks; disable noisy linters.
+- CRLF→LF normalization; exact `---` delimiter lines; YAML parse into `map[string]any`/`yaml.Node`; mapping check; body extraction.
+- `Result{Path string; Valid bool; Errors, Warnings []Finding; IOFailure bool}`; `Finding{Code, Message string}`.
+
+**Verification commands:**
+- `mise exec -- go test ./internal/skill`
+- `mise exec -- go vet ./...`
+- `mise exec -- go build ./...`
+
+### Task 1.2 — Field rules (R3–R9)
+
+**Declared file scope:**
+- `internal/skill/validate_test.go` (append tests first)
+- `internal/skill/validate.go`
+
+**Tests written first (must fail against Task 1.1):**
+- `TestR3_UnknownFields_ReportedSorted`
+- `TestR3_AllAllowedFields_Accepted`
+- `TestR4_Name_*`: missing, non-string, empty, too-long (65), exact 64 valid, invalid chars (uppercase/unicode/underscore/space), leading hyphen, trailing hyphen, consecutive hyphens, directory mismatch (message includes both names), multiple violations.
+- `TestR5_Description_*`: missing, non-string, empty, whitespace-only, 1024 valid, 1025 too long.
+- `TestR6_License_*`: non-string error; empty string valid.
+- `TestR7_Compatibility_*`: non-string, empty (0), 1 valid, 500 valid, 501 too long.
+- `TestR8_Metadata_*`: non-mapping (null/list/scalar), non-string key, non-string values (int/float/bool/null/list), quoted strings valid, empty map valid, sorted deterministic reporting.
+- `TestR9_AllowedTools_*`: non-string error; normal and empty strings valid.
+
+**Fail-to-pass check:** `mise exec -- go test ./internal/skill` fails on the new tests before implementation; passes after.
+
+**Verification commands:** same as Task 1.1.
+
+### Task 1.3 — Warnings (R10)
+
+**Declared file scope:**
+- `internal/skill/validate_test.go` (append tests first)
+- `internal/skill/validate.go`
+- `internal/skill/references.go`
+
+**Tests written first (must fail against Task 1.2):**
+- `TestR10_Lines_499NoWarning_500Warning`
+- `TestR10_Tokens_19999RunesNoWarning_20000RunesWarning`
+- `TestR10_Reference_RelativeExisting_NoWarning`
+- `TestR10_Reference_Missing_Warns`
+- `TestR10_Reference_Absolute_Warns`
+- `TestR10_Reference_EscapesRoot_Warns`
+- `TestR10_Reference_TooDeep_Warns`
+- `TestR10_Reference_InlineCodePath_Checked`
+- `TestR10_Reference_ExternalURLAndAnchor_Ignored`
+- `TestR10_Reference_FragmentStripped`
+- `TestR10_Reference_DuplicateWarningsDeduped`
+- `TestR10_Warnings_DoNotAffectValidity`
+- `TestR10_WarningOrder_Deterministic`
+
+**Fail-to-pass check:** `mise exec -- go test ./internal/skill` fails on warning tests before implementation; passes after.
+
+**Block 1 gate verification:**
+- `mise exec -- go test ./...`
+- `mise exec -- go vet ./...`
+- `mise exec -- go build ./...`
+- `mise exec -- golangci-lint run`
+- File inventory: `git status --porcelain` shows only declared files plus pre-existing `docs/`, `.agents/`, and deleted root research file.
+- Record results in `docs/spec/audit-log.md`; request human approval before Block 2.
+
+---
+
+## Block 2 — CLI, docs, verification (R11–R17)
+
+### Task 2.1 — CLI behavior and wiring (R11–R15)
+
+**Declared file scope:**
+- `internal/cli/run_test.go` (tests first)
+- `internal/cli/run.go`
+- `cmd/skillcheck/main.go`
+
+**Tests written first (must fail before implementation):**
+- `TestR11_MultiplePaths_AllValidatedInOrder`
+- `TestR11_DuplicatePaths_ReportedEachTime`
+- `TestR11_OverallValid_IsConjunction`
+- `TestR12_ExitCodes_*`: valid 0; invalid 1; warnings 0; usage 2; I/O 3; I/O beats validation 3.
+- `TestR13_Help_*`: no args concise help stdout exit 2; root `--help`/`-h`/`help`; validate `--help`/`-h`/`help validate`; help appended after args ignores them; help/version do not read files.
+- `TestR13_Version_PrintsVersionExit0`
+- `TestR13_UnknownCommand_SuggestsValidate`
+- `TestR13_NoCatchAll_And_NoAbbreviations`
+- `TestR13_MissingPaths_ErrorStderrExit2`
+- `TestR13_UnknownFlag_ErrorStderrExit2`
+- `TestR13_FlagsOrderIndependent_And_DoubleDash`
+- `TestR13_HelpContent_RequiredSections`
+- `TestR14_HumanOutput_ExactFormat`
+- `TestR14_JSONOutput_SchemaAndArrays`
+- `TestR14_JSON_NoHumanOutputNoANSI`
+- `TestR14_Quiet_SuppressesHumanStdout`
+- `TestR14_Quiet_DoesNotSuppressJSON`
+- `TestR14_Color_FORCECOLOR_NO_COLOR_NoColorFlag_NonTTY`
+- `TestR14_StdoutStderrSeparation`
+- `TestR14_DeterministicOutput`
+- `TestR15_ActionableMessages_NoStackTraces`
+
+**Fail-to-pass check:** `mise exec -- go test ./internal/cli` fails before implementation; passes after.
+
+**Implementation notes:**
+- Cobra root with `SilenceUsage`/`SilenceErrors`, `CompletionOptions.DisableDefaultCmd = true`, custom `SetOut/SetErr`, custom help/usage templates meeting R13.7–R13.9, `SuggestionsMinimumDistance = 2`.
+- `validate` flags: `--json`, `-q/--quiet`, `--no-color`; root persistent `--help`, `-h`; root `--version` prints `skillcheck 0.1.0`.
+- Human/JSON renderers; color decision per R14.5; quiet per R14.4.
+- Exit-code aggregation: usage 2 handled by CLI; I/O 3 over validation 1 over valid 0.
+- `main.go` detects TTY via `os.Stdout.Stat().Mode()&os.ModeCharDevice != 0`.
+
+**Verification commands:**
+- `mise exec -- go test ./...`
+- `mise exec -- go vet ./...`
+- `mise exec -- golangci-lint run`
+- `mise exec -- go build ./...`
+
+### Task 2.2 — README and final verification (R16, R17)
+
+**Declared file scope:**
+- `README.md`
+- `docs/spec/audit-log.md`
+
+**Acceptance checks:**
+- README contains: mise commands, usage examples, exit codes 0/1/2/3, human/JSON output contract, full rule/error code table, warning codes, non-goals.
+- `mise run test`, `mise run lint`, `mise run build` succeed.
+- Manual black-box smoke checks of built binary (`./skillcheck validate` on valid/invalid temp skills, `--json`, `--help`, `--version`).
+- File inventory check shows no undeclared files.
+
+**Final verification commands:**
+- `mise exec -- go test ./...`
+- `mise exec -- go vet ./...`
+- `mise exec -- golangci-lint run`
+- `mise exec -- go build ./...`
+- `mise run test && mise run lint && mise run build`
+- `git status --porcelain`
+
+---
+
+## Test-to-requirement traceability
+
+| Requirement | Primary tests |
+|-------------|---------------|
+| R1 | `TestR1_*` (skill package + CLI exit tests) |
+| R2 | `TestR2_*` |
+| R3–R9 | `TestR3_*` … `TestR9_*` |
+| R10 | `TestR10_*` |
+| R11–R12 | `TestR11_*`, `TestR12_*` (CLI) |
+| R13 | `TestR13_*` (CLI) |
+| R14 | `TestR14_*` (CLI) |
+| R15 | `TestR15_*` (CLI) + message assertions in field tests |
+| R16 | mise commands + test/lint/build gate checks |
+| R17 | README content review + smoke checks |
+
+## Risks / open items
+
+- `yaml.v3` duplicate-key behavior must be verified; if it does not reject duplicates, add an explicit duplicate-key check via `yaml.Node`.
+- Cobra default help/usage/error formatting must be overridden to satisfy stdout/stderr, exit codes, and help-content requirements.
+- Unreadable-file test depends on non-root execution; skip when `os.Geteuid() == 0`.
+- Reference extraction regex must avoid matching images/links incorrectly; covered by R10 tests.

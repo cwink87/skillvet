@@ -1,0 +1,294 @@
+// Package cli implements the skillcheck command-line interface.
+package cli
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/spf13/cobra"
+
+	"github.com/cwink/skillcheck/internal/skill"
+)
+
+// Version is the CLI version reported by --version.
+const Version = "0.1.0"
+
+const docsURL = "https://github.com/cwink/skillcheck"
+
+// Options provides injectable process dependencies for Run.
+type Options struct {
+	Stdout      io.Writer
+	Stderr      io.Writer
+	Getenv      func(string) string
+	StdoutIsTTY bool
+}
+
+type exitError struct {
+	code int
+}
+
+func (e *exitError) Error() string {
+	return fmt.Sprintf("exit %d", e.code)
+}
+
+var errMissingPaths = errors.New("at least one skill directory path is required")
+
+// Run executes the CLI with the given arguments and returns the process exit code.
+func Run(args []string, opts Options) int {
+	if opts.Stdout == nil {
+		opts.Stdout = os.Stdout
+	}
+	if opts.Stderr == nil {
+		opts.Stderr = os.Stderr
+	}
+	if opts.Getenv == nil {
+		opts.Getenv = os.Getenv
+	}
+
+	root := newRoot(&opts)
+	root.SetArgs(args)
+	root.SetOut(opts.Stdout)
+	root.SetErr(opts.Stderr)
+
+	err := root.Execute()
+	if err == nil {
+		return 0
+	}
+
+	var ee *exitError
+	if errors.As(err, &ee) {
+		return ee.code
+	}
+	if errors.Is(err, errMissingPaths) {
+		_, _ = fmt.Fprintln(opts.Stderr, "error: at least one skill directory path is required")
+		_, _ = fmt.Fprintln(opts.Stderr, "Usage:")
+		_, _ = fmt.Fprintln(opts.Stderr, "  skillcheck validate <path>...")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck validate --help' for more information.")
+		return 2
+	}
+	_, _ = fmt.Fprintf(opts.Stderr, "error: %v\n", err)
+	return 2
+}
+
+func newRoot(opts *Options) *cobra.Command {
+	root := &cobra.Command{
+		Use:   "skillcheck",
+		Short: "Validate Agent Skills directories against the agentskills.io specification",
+		Long: `Validate Agent Skills directories against the agentskills.io specification.
+
+Checks required SKILL.md frontmatter, naming rules, optional fields, and selected
+recommendations (warnings). Reports are written to stdout; usage errors to stderr.
+
+Documentation and issues: ` + docsURL,
+		Example: `  skillcheck validate ./my-skill
+  skillcheck validate --json ./skill-a ./skill-b`,
+		Version:                    Version,
+		SilenceErrors:              true,
+		SilenceUsage:               true,
+		SuggestionsMinimumDistance: 2,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return nil
+			}
+			msg := fmt.Sprintf("unknown command %q for %q", args[0], cmd.CommandPath())
+			if suggestions := cmd.SuggestionsFor(args[0]); len(suggestions) > 0 {
+				msg += "\n\nDid you mean this?\n"
+				for _, suggestion := range suggestions {
+					msg += fmt.Sprintf("\t%v\n", suggestion)
+				}
+			}
+			return errors.New(msg)
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			printConciseHelp(cmd.OutOrStdout())
+			return &exitError{code: 2}
+		},
+	}
+	root.SetVersionTemplate("skillcheck {{.Version}}\n")
+	root.CompletionOptions.DisableDefaultCmd = true
+	root.PersistentFlags().Bool("json", false, "Output machine-readable JSON")
+	root.PersistentFlags().BoolP("quiet", "q", false, "Suppress human-readable stdout output")
+	root.PersistentFlags().Bool("no-color", false, "Disable color output")
+	root.AddCommand(newValidateCmd(opts))
+	return root
+}
+
+func newValidateCmd(opts *Options) *cobra.Command {
+	return &cobra.Command{
+		Use:   "validate <path>...",
+		Short: "Validate one or more skill directories",
+		Long: `Validate one or more Agent Skills directories against the agentskills.io specification.
+
+Each PATH must be a skill directory containing a SKILL.md file.
+
+Exit codes:
+  0  all skills are valid (warnings allowed)
+  1  one or more skills failed validation
+  2  usage error
+  3  I/O error (path missing, not a directory, or SKILL.md unreadable)
+
+Documentation and issues: ` + docsURL,
+		Example: `  skillcheck validate ./my-skill
+  skillcheck validate --json ./skill-a ./skill-b
+  skillcheck validate -q ./my-skill`,
+		SilenceErrors: true,
+		SilenceUsage:  true,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return errMissingPaths
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			jsonOut, _ := cmd.Flags().GetBool("json")
+			quiet, _ := cmd.Flags().GetBool("quiet")
+			noColor, _ := cmd.Flags().GetBool("no-color")
+			return runValidate(cmd, args, opts, jsonOut, quiet, noColor)
+		},
+	}
+}
+
+func runValidate(cmd *cobra.Command, paths []string, opts *Options, jsonOut, quiet, noColor bool) error {
+	results := make([]skill.Result, 0, len(paths))
+	anyIO := false
+	anyInvalid := false
+	for _, path := range paths {
+		res := skill.Validate(path)
+		results = append(results, res)
+		if res.IOFailure {
+			anyIO = true
+		}
+		if !res.Valid {
+			anyInvalid = true
+		}
+	}
+
+	if jsonOut {
+		writeJSON(cmd.OutOrStdout(), results)
+	} else if !quiet {
+		writeHuman(cmd.OutOrStdout(), results, colorEnabled(opts, noColor))
+	}
+
+	switch {
+	case anyIO:
+		return &exitError{code: 3}
+	case anyInvalid:
+		return &exitError{code: 1}
+	default:
+		return nil
+	}
+}
+
+type jsonFinding struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+type jsonResult struct {
+	Path     string        `json:"path"`
+	Valid    bool          `json:"valid"`
+	Errors   []jsonFinding `json:"errors"`
+	Warnings []jsonFinding `json:"warnings"`
+}
+
+type jsonDocument struct {
+	Valid   bool         `json:"valid"`
+	Results []jsonResult `json:"results"`
+}
+
+func writeJSON(w io.Writer, results []skill.Result) {
+	doc := jsonDocument{Valid: true, Results: make([]jsonResult, 0, len(results))}
+	for _, res := range results {
+		jr := jsonResult{
+			Path:     res.Path,
+			Valid:    res.Valid,
+			Errors:   make([]jsonFinding, 0, len(res.Errors)),
+			Warnings: make([]jsonFinding, 0, len(res.Warnings)),
+		}
+		for _, f := range res.Errors {
+			jr.Errors = append(jr.Errors, jsonFinding{Code: f.Code, Message: f.Message})
+		}
+		for _, f := range res.Warnings {
+			jr.Warnings = append(jr.Warnings, jsonFinding{Code: f.Code, Message: f.Message})
+		}
+		if !res.Valid {
+			doc.Valid = false
+		}
+		doc.Results = append(doc.Results, jr)
+	}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		return
+	}
+	_, _ = fmt.Fprintln(w, string(data))
+}
+
+func colorEnabled(opts *Options, noColor bool) bool {
+	if noColor {
+		return false
+	}
+	if opts.Getenv("NO_COLOR") != "" {
+		return false
+	}
+	if force := opts.Getenv("FORCE_COLOR"); force != "" && force != "0" {
+		return true
+	}
+	if !opts.StdoutIsTTY {
+		return false
+	}
+	return opts.Getenv("TERM") != "dumb"
+}
+
+func writeHuman(w io.Writer, results []skill.Result, color bool) {
+	for _, res := range results {
+		status := "valid"
+		colorCode := "\x1b[32m"
+		if !res.Valid {
+			status = "invalid"
+			colorCode = "\x1b[31m"
+		}
+		label := status
+		if color {
+			label = colorCode + status + "\x1b[0m"
+		}
+		_, _ = fmt.Fprintf(w, "%s: %s\n", res.Path, label)
+		for _, f := range res.Errors {
+			prefix := "error:"
+			if color {
+				prefix = "\x1b[31m" + prefix + "\x1b[0m"
+			}
+			_, _ = fmt.Fprintf(w, "  %s %s\n", prefix, f.Message)
+		}
+		for _, f := range res.Warnings {
+			prefix := "warning:"
+			if color {
+				prefix = "\x1b[33m" + prefix + "\x1b[0m"
+			}
+			_, _ = fmt.Fprintf(w, "  %s %s\n", prefix, f.Message)
+		}
+	}
+}
+
+func printConciseHelp(w io.Writer) {
+	_, _ = fmt.Fprint(w, `skillcheck validates Agent Skills directories against the agentskills.io specification.
+
+Usage:
+  skillcheck validate <path>...
+
+Examples:
+  skillcheck validate ./my-skill
+  skillcheck validate --json ./skill-a ./skill-b
+
+Flags:
+  --json        Output machine-readable JSON
+  -q, --quiet   Suppress human-readable stdout output
+  --no-color    Disable color output
+  -h, --help    Show help
+  --version     Show version
+
+Run 'skillcheck --help' for more information.
+`)
+}
