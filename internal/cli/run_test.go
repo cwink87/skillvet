@@ -739,6 +739,13 @@ func TestR17_README_CoversRequiredTopics(t *testing.T) {
 		"prompt_tokens",
 		"completion_tokens",
 		"total_tokens",
+		"--runs",
+		"--pass-threshold",
+		"--paired",
+		"pass_rate",
+		"assertion_hygiene",
+		"without_skill",
+		"regression",
 		"confidence",
 		"evidence",
 		"Non-goals",
@@ -2408,6 +2415,9 @@ func TestE8_Eval_Help(t *testing.T) {
 			"--judge-model",
 			"--api-key-file",
 			"--timeout",
+			"--runs",
+			"--pass-threshold",
+			"--paired",
 			"--json",
 			"--quiet",
 			"--no-color",
@@ -2505,5 +2515,337 @@ func TestE8_Eval_OtherCommandsUnchanged(t *testing.T) {
 	reviewRes := run(t, []string{"review", "--base-url", reviewServer.URL, "--model", "m", reviewSkill}, nil, false)
 	if reviewRes.code != 0 || reviewRes.stdout != "review: ok\n" {
 		t.Fatalf("review behavior changed: %+v", reviewRes)
+	}
+}
+
+// --- Phase 2: eval repeat trials, paired mode, assertion hygiene ---
+
+func TestE9_Eval_RepeatTrialsCLI(t *testing.T) {
+	t.Run("default threshold requires all runs", func(t *testing.T) {
+		dir := makeCLIEvalSkill(t, cliEvalManifest(simpleEvalCase("runs", "ok")))
+		server := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			if call == 1 {
+				return http.StatusOK, cliChatEnvelope("ok")
+			}
+			return http.StatusOK, cliChatEnvelope("no")
+		})
+		res := run(t, []string{"eval", "--runs", "2", "--base-url", server.URL, "--model", "m", dir}, nil, false)
+		want := "eval: 0/1 cases passed\n  fail runs (1/2 runs): assertion contains failed: ok\nassertion hygiene: 0 always_pass, 0 always_fail, 1 mixed, 0 unverifiable\n"
+		if res.code != 1 || res.stderr != "" || res.stdout != want {
+			t.Fatalf("unexpected repeat failure: %+v\nwant %q", res, want)
+		}
+	})
+
+	t.Run("threshold passes at boundary", func(t *testing.T) {
+		dir := makeCLIEvalSkill(t, cliEvalManifest(simpleEvalCase("runs", "ok")))
+		server := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			if call == 1 {
+				return http.StatusOK, cliChatEnvelope("ok")
+			}
+			return http.StatusOK, cliChatEnvelope("no")
+		})
+		res := run(t, []string{"eval", "--runs", "2", "--pass-threshold", "0.5", "--base-url", server.URL, "--model", "m", dir}, nil, false)
+		want := "eval: ok\n  pass runs (1/2 runs)\nassertion hygiene: 0 always_pass, 0 always_fail, 1 mixed, 0 unverifiable\n"
+		if res.code != 0 || res.stderr != "" || res.stdout != want {
+			t.Fatalf("unexpected threshold pass: %+v\nwant %q", res, want)
+		}
+
+		server2 := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			if call == 1 {
+				return http.StatusOK, cliChatEnvelope("ok")
+			}
+			return http.StatusOK, cliChatEnvelope("no")
+		})
+		res2 := run(t, []string{"eval", "--runs", "2", "--pass-threshold", "0.51", "--base-url", server2.URL, "--model", "m", dir}, nil, false)
+		if res2.code != 1 {
+			t.Fatalf("expected exit 1 below threshold, got %d (stdout=%q)", res2.code, res2.stdout)
+		}
+	})
+
+	t.Run("invalid runs and threshold", func(t *testing.T) {
+		dir := makeCLIEvalSkill(t, cliEvalManifest(simpleEvalCase("ok", "ok")))
+		for _, args := range [][]string{
+			{"eval", "--runs", "0", "--base-url", "http://127.0.0.1:1", "--model", "m", dir},
+			{"eval", "--runs", "-1", "--base-url", "http://127.0.0.1:1", "--model", "m", dir},
+			{"eval", "--runs", "abc", "--base-url", "http://127.0.0.1:1", "--model", "m", dir},
+			{"eval", "--pass-threshold", "0", "--base-url", "http://127.0.0.1:1", "--model", "m", dir},
+			{"eval", "--pass-threshold", "-0.1", "--base-url", "http://127.0.0.1:1", "--model", "m", dir},
+			{"eval", "--pass-threshold", "1.1", "--base-url", "http://127.0.0.1:1", "--model", "m", dir},
+			{"eval", "--pass-threshold", "abc", "--base-url", "http://127.0.0.1:1", "--model", "m", dir},
+		} {
+			res := run(t, args, nil, false)
+			if res.code != 2 || res.stdout != "" || !strings.Contains(res.stderr, "error:") {
+				t.Fatalf("args %v: expected usage error exit 2, got %+v", args, res)
+			}
+		}
+	})
+
+	t.Run("run error exits 3 and continues", func(t *testing.T) {
+		dir := makeCLIEvalSkill(t, cliEvalManifest(simpleEvalCase("runs", "ok")))
+		server := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			if call == 1 {
+				return http.StatusInternalServerError, "boom"
+			}
+			return http.StatusOK, cliChatEnvelope("ok")
+		})
+		res := run(t, []string{"eval", "--runs", "2", "--base-url", server.URL, "--model", "m", dir}, nil, false)
+		want := "eval: 0/1 cases passed\n  error runs: eval provider returned HTTP 500: boom\nassertion hygiene: 0 always_pass, 0 always_fail, 1 mixed, 0 unverifiable\n"
+		if res.code != 3 || res.stderr != "" || res.stdout != want {
+			t.Fatalf("unexpected run error: %+v\nwant %q", res, want)
+		}
+		if server.Calls != 2 {
+			t.Fatalf("expected 2 calls, got %d", server.Calls)
+		}
+	})
+
+	t.Run("extended JSON fields and default omission", func(t *testing.T) {
+		dir := makeCLIEvalSkill(t, cliEvalManifest(simpleEvalCase("runs", "ok")))
+		server := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			if call == 1 {
+				return http.StatusOK, cliChatEnvelopeUsage("ok", 1, 2, 3)
+			}
+			return http.StatusOK, cliChatEnvelopeUsage("no", 4, 5, 9)
+		})
+		res := run(t, []string{"eval", "--runs", "2", "--json", "--base-url", server.URL, "--model", "m", dir}, nil, false)
+		if res.code != 1 || res.stderr != "" {
+			t.Fatalf("unexpected extended JSON result: %+v", res)
+		}
+		var doc struct {
+			Results []struct {
+				Cases []struct {
+					ID       string   `json:"id"`
+					PassRate *float64 `json:"pass_rate"`
+					Runs     []struct {
+						Passed bool `json:"passed"`
+					} `json:"runs"`
+				} `json:"cases"`
+			} `json:"results"`
+			Summary *struct {
+				TotalRuns  int     `json:"total_runs"`
+				PassedRuns int     `json:"passed_runs"`
+				FailedRuns int     `json:"failed_runs"`
+				PassRate   float64 `json:"pass_rate"`
+			} `json:"summary"`
+			AssertionHygiene *[]struct {
+				CaseID string `json:"case_id"`
+				Status string `json:"status"`
+			} `json:"assertion_hygiene"`
+		}
+		if err := json.Unmarshal([]byte(res.stdout), &doc); err != nil {
+			t.Fatalf("invalid extended JSON: %v\n%s", err, res.stdout)
+		}
+		if len(doc.Results) != 1 || len(doc.Results[0].Cases) != 1 {
+			t.Fatalf("unexpected results: %+v", doc.Results)
+		}
+		c := doc.Results[0].Cases[0]
+		if c.PassRate == nil || *c.PassRate != 0.5 || len(c.Runs) != 2 || !c.Runs[0].Passed || c.Runs[1].Passed {
+			t.Fatalf("unexpected extended case: %+v", c)
+		}
+		if doc.Summary == nil || doc.Summary.TotalRuns != 2 || doc.Summary.PassedRuns != 1 || doc.Summary.FailedRuns != 1 || doc.Summary.PassRate != 0.5 {
+			t.Fatalf("unexpected summary: %+v", doc.Summary)
+		}
+		if doc.AssertionHygiene == nil || len(*doc.AssertionHygiene) != 1 || (*doc.AssertionHygiene)[0].Status != "mixed" {
+			t.Fatalf("unexpected hygiene: %+v", doc.AssertionHygiene)
+		}
+
+		// Default single-run JSON must omit extended fields.
+		defaultServer := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			return http.StatusOK, cliChatEnvelope("ok")
+		})
+		defaultRes := run(t, []string{"eval", "--json", "--base-url", defaultServer.URL, "--model", "m", dir}, nil, false)
+		if defaultRes.code != 0 {
+			t.Fatalf("default JSON failed: %+v", defaultRes)
+		}
+		for _, forbidden := range []string{`"runs":`, `"pass_rate":`, `"summary":`, `"assertion_hygiene":`, `"paired":`} {
+			if strings.Contains(defaultRes.stdout, forbidden) {
+				t.Fatalf("default JSON must omit %s: %s", forbidden, defaultRes.stdout)
+			}
+		}
+	})
+}
+
+func TestE10_Eval_PairedCLI(t *testing.T) {
+	t.Run("paired gain passes with human output", func(t *testing.T) {
+		dir := makeCLIEvalSkill(t, cliEvalManifest(simpleEvalCase("paired", "ok")))
+		server := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			if call == 1 {
+				return http.StatusOK, cliChatEnvelope("ok")
+			}
+			return http.StatusOK, cliChatEnvelope("no")
+		})
+		res := run(t, []string{"eval", "--paired", "--base-url", server.URL, "--model", "m", dir}, nil, false)
+		want := "eval: ok\n  pass paired (with 1/1, without 0/1)\nassertion hygiene: 0 always_pass, 0 always_fail, 1 mixed, 0 unverifiable\n"
+		if res.code != 0 || res.stderr != "" || res.stdout != want {
+			t.Fatalf("unexpected paired gain: %+v\nwant %q", res, want)
+		}
+	})
+
+	t.Run("paired regression fails with marker", func(t *testing.T) {
+		dir := makeCLIEvalSkill(t, cliEvalManifest(simpleEvalCase("paired", "ok")))
+		server := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			if call == 1 {
+				return http.StatusOK, cliChatEnvelope("no")
+			}
+			return http.StatusOK, cliChatEnvelope("ok")
+		})
+		res := run(t, []string{"eval", "--paired", "--base-url", server.URL, "--model", "m", dir}, nil, false)
+		want := "eval: 0/1 cases passed\n  fail paired (with 0/1, without 1/1, regression): assertion contains failed: ok\nassertion hygiene: 0 always_pass, 0 always_fail, 1 mixed, 0 unverifiable\n"
+		if res.code != 1 || res.stderr != "" || res.stdout != want {
+			t.Fatalf("unexpected paired regression: %+v\nwant %q", res, want)
+		}
+	})
+
+	t.Run("paired both fail has no regression marker", func(t *testing.T) {
+		dir := makeCLIEvalSkill(t, cliEvalManifest(simpleEvalCase("paired", "ok")))
+		server := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			return http.StatusOK, cliChatEnvelope("no")
+		})
+		res := run(t, []string{"eval", "--paired", "--base-url", server.URL, "--model", "m", dir}, nil, false)
+		want := "eval: 0/1 cases passed\n  fail paired (with 0/1, without 0/1): assertion contains failed: ok\nassertion hygiene: 0 always_pass, 1 always_fail, 0 mixed, 0 unverifiable\n"
+		if res.code != 1 || res.stdout != want {
+			t.Fatalf("unexpected both-fail paired output: %+v\nwant %q", res, want)
+		}
+	})
+
+	t.Run("paired error exits 3", func(t *testing.T) {
+		dir := makeCLIEvalSkill(t, cliEvalManifest(simpleEvalCase("paired", "ok")))
+		server := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			if call == 1 {
+				return http.StatusOK, cliChatEnvelope("ok")
+			}
+			return http.StatusInternalServerError, "boom"
+		})
+		res := run(t, []string{"eval", "--paired", "--base-url", server.URL, "--model", "m", dir}, nil, false)
+		want := "eval: 0/1 cases passed\n  error paired: eval provider returned HTTP 500: boom\nassertion hygiene: 0 always_pass, 0 always_fail, 1 mixed, 0 unverifiable\n"
+		if res.code != 3 || res.stderr != "" || res.stdout != want {
+			t.Fatalf("unexpected paired error: %+v\nwant %q", res, want)
+		}
+	})
+
+	t.Run("paired JSON schema", func(t *testing.T) {
+		dir := makeCLIEvalSkill(t, cliEvalManifest(simpleEvalCase("paired", "ok")))
+		server := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			if call == 1 {
+				return http.StatusOK, cliChatEnvelope("ok")
+			}
+			return http.StatusOK, cliChatEnvelope("no")
+		})
+		res := run(t, []string{"eval", "--paired", "--json", "--base-url", server.URL, "--model", "m", dir}, nil, false)
+		if res.code != 0 || res.stderr != "" {
+			t.Fatalf("unexpected paired JSON result: %+v", res)
+		}
+		var doc struct {
+			Results []struct {
+				Cases []struct {
+					Passed   bool     `json:"passed"`
+					PassRate *float64 `json:"pass_rate"`
+					Paired   *struct {
+						WithoutSkill struct {
+							Passed   bool     `json:"passed"`
+							PassRate *float64 `json:"pass_rate"`
+							Runs     []struct {
+								Passed bool `json:"passed"`
+							} `json:"runs"`
+						} `json:"without_skill"`
+						Delta      float64 `json:"delta"`
+						Regression bool    `json:"regression"`
+						Gain       bool    `json:"gain"`
+					} `json:"paired"`
+				} `json:"cases"`
+			} `json:"results"`
+			Summary *struct {
+				Paired *struct {
+					WithSkill struct {
+						PassedRuns int `json:"passed_runs"`
+					} `json:"with_skill"`
+					WithoutSkill struct {
+						FailedRuns int `json:"failed_runs"`
+					} `json:"without_skill"`
+					Delta       float64 `json:"delta"`
+					Regressions int     `json:"regressions"`
+					Gains       int     `json:"gains"`
+				} `json:"paired"`
+			} `json:"summary"`
+		}
+		if err := json.Unmarshal([]byte(res.stdout), &doc); err != nil {
+			t.Fatalf("invalid paired JSON: %v\n%s", err, res.stdout)
+		}
+		c := doc.Results[0].Cases[0]
+		if !c.Passed || c.PassRate == nil || *c.PassRate != 1 || c.Paired == nil {
+			t.Fatalf("unexpected paired case: %+v", c)
+		}
+		if c.Paired.WithoutSkill.Passed || c.Paired.WithoutSkill.PassRate == nil || *c.Paired.WithoutSkill.PassRate != 0 || len(c.Paired.WithoutSkill.Runs) != 1 {
+			t.Fatalf("unexpected without-skill JSON: %+v", c.Paired.WithoutSkill)
+		}
+		if c.Paired.Delta != 1 || c.Paired.Regression || !c.Paired.Gain {
+			t.Fatalf("unexpected paired fields: %+v", c.Paired)
+		}
+		if doc.Summary == nil || doc.Summary.Paired == nil || doc.Summary.Paired.WithSkill.PassedRuns != 1 || doc.Summary.Paired.WithoutSkill.FailedRuns != 1 || doc.Summary.Paired.Delta != 1 || doc.Summary.Paired.Gains != 1 || doc.Summary.Paired.Regressions != 0 {
+			t.Fatalf("unexpected paired summary: %+v", doc.Summary)
+		}
+	})
+}
+
+func TestE11_Eval_AssertionHygieneCLI(t *testing.T) {
+	dir := makeCLIEvalSkill(t, cliEvalManifest(map[string]any{
+		"id":     "hygiene",
+		"prompt": "p",
+		"assertions": []map[string]any{
+			{"type": "contains", "value": "x"},
+			{"type": "contains", "value": "never"},
+		},
+	}))
+	server := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+		if call == 1 {
+			return http.StatusOK, cliChatEnvelope("x")
+		}
+		return http.StatusOK, cliChatEnvelope("x")
+	})
+	res := run(t, []string{"eval", "--runs", "2", "--base-url", server.URL, "--model", "m", dir}, nil, false)
+	if res.code != 1 {
+		t.Fatalf("expected exit 1, got %d (stdout=%q)", res.code, res.stdout)
+	}
+	if !strings.Contains(res.stdout, "assertion hygiene: 1 always_pass, 1 always_fail, 0 mixed, 0 unverifiable\n") {
+		t.Fatalf("missing assertion hygiene summary: %q", res.stdout)
+	}
+
+	jsonRes := run(t, []string{"eval", "--runs", "2", "--json", "--base-url", server.URL, "--model", "m", dir}, nil, false)
+	if jsonRes.code != 1 {
+		t.Fatalf("expected JSON exit 1, got %d", jsonRes.code)
+	}
+	var doc struct {
+		AssertionHygiene *[]struct {
+			CaseID string `json:"case_id"`
+			Index  int    `json:"index"`
+			Type   string `json:"type"`
+			Value  string `json:"value"`
+			Passed int    `json:"passed"`
+			Failed int    `json:"failed"`
+			Errors int    `json:"errors"`
+			Status string `json:"status"`
+		} `json:"assertion_hygiene"`
+	}
+	if err := json.Unmarshal([]byte(jsonRes.stdout), &doc); err != nil {
+		t.Fatalf("invalid hygiene JSON: %v\n%s", err, jsonRes.stdout)
+	}
+	if doc.AssertionHygiene == nil || len(*doc.AssertionHygiene) != 2 {
+		t.Fatalf("unexpected hygiene JSON: %+v", doc.AssertionHygiene)
+	}
+	h0 := (*doc.AssertionHygiene)[0]
+	if h0.CaseID != "hygiene" || h0.Index != 0 || h0.Type != "contains" || h0.Value != "x" || h0.Passed != 2 || h0.Failed != 0 || h0.Errors != 0 || h0.Status != "always_pass" {
+		t.Fatalf("unexpected hygiene[0]: %+v", h0)
+	}
+	h1 := (*doc.AssertionHygiene)[1]
+	if h1.Index != 1 || h1.Value != "never" || h1.Passed != 0 || h1.Failed != 2 || h1.Status != "always_fail" {
+		t.Fatalf("unexpected hygiene[1]: %+v", h1)
+	}
+
+	// Default single-run human output has no hygiene line.
+	defaultServer := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+		return http.StatusOK, cliChatEnvelope("x")
+	})
+	defaultRes := run(t, []string{"eval", "--base-url", defaultServer.URL, "--model", "m", dir}, nil, false)
+	if defaultRes.code != 1 || strings.Contains(defaultRes.stdout, "assertion hygiene:") {
+		t.Fatalf("default human output must not include hygiene line: %+v", defaultRes)
 	}
 }

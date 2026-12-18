@@ -44,6 +44,10 @@
 | Q38 | Ambiguity | Review v2 rubric compatibility? | Keep the existing six rubric IDs in order and append five new rubric IDs; bump prompt version to `2` to invalidate cache; license review remains excluded. | Answered |
 | Q39 | Ambiguity | Eval metrics output shape? | Add per-case aggregate `usage` (`prompt_tokens`, `completion_tokens`, `total_tokens`) and `duration_ms` to JSON case results; keep human output unchanged. | Answered |
 
+| Q40 | Ambiguity | Repeat trial pass rule? | `--runs N` with all runs passing by default (`--pass-threshold` default `1.0`, configurable `0 < T <= 1`); report per-case pass rate and aggregate stats. | Answered |
+| Q41 | Ambiguity | Paired mode comparison and exit semantics? | `--paired` compares with skill vs without skill; exit `1` if any with-skill case fails or regresses; regressions reported with deltas/gains. | Answered |
+| Q42 | Ambiguity | Output shape for new modes? | Preserve default single-run JSON/human output unchanged; extend JSON for new modes with `runs`, `pass_rate`, `paired`, `summary`, `assertion_hygiene`; extend human output only when `--runs > 1` or `--paired`. | Answered |
+
 ## Assumptions (not asked, made explicit)
 
 | ID | Assumption | Rationale |
@@ -115,3 +119,11 @@
 | A65 | Eval `usage` is the sum across execution and judge calls for the case; missing/non-numeric usage fields default to zero. `duration_ms` measures whole case processing and is non-negative. | Per-case metrics are sufficient for Phase 1 and avoid schema churn. |
 | A66 | Lint, review, and eval human output and exit contracts are unchanged; only JSON output gains the eval metrics fields and new lint codes/review rubrics. | Preserves existing CLI contracts while enabling richer machine output. |
 | A67 | Phase 1 adds no new CLI flags or commands. | Keeps scope focused; metrics and rubrics use existing invocation paths. |
+| A68 | Extended output mode is enabled iff `--runs > 1` or `--paired`; explicit `--runs 1` without `--paired` uses default output. | Keeps default single-run output exactly backward compatible. |
+| A69 | `--runs` defaults to `1` and must be an integer `>= 1`; `--pass-threshold` defaults to `1.0` and must satisfy `0 < T <= 1`; invalid values are usage errors exit `2`. | Predictable repeat-trial configuration. |
+| A70 | Per case, runs execute sequentially; when paired, each run index executes with-skill then without-skill. Input files and bundle are prepared once per case. | Deterministic call order and bounded prep work. |
+| A71 | For repeat trials, case-level `output`/`assertions`/`judge` come from the last run; `error` is the first non-empty run error; `duration_ms` and `usage` are summed across runs. Any run error makes the case fail and causes exit `3`. | Keeps existing case fields meaningful while exposing full run detail. |
+| A72 | Without-skill paired runs use system prompt `You are an AI agent completing a task. Answer the user's request. Return only the final answer.` and send no skill bundle. `delta = with_rate - without_rate`; `regression = without.passed && !with.passed`; `gain = with.passed && !without.passed`; paired case `passed = with.passed && !regression`. | Clean no-skill control and explicit gain/regression semantics. |
+| A73 | Extended `summary` reports case/run counts, pass rate, total duration/usage; paired summary adds per-side summaries, delta, regressions, gains. `error_cases` counts non-empty case errors; `failed_cases` counts non-error non-passing cases; `failed_runs` counts non-error non-passing runs. | Deterministic aggregate reporting. |
+| A74 | Assertion hygiene entries follow manifest case/assertion order; counts aggregate all runs in both paired sides; status is `unverifiable` when passed+failed == 0, `always_pass` when passed>0/failed=0/errors=0, `always_fail` when failed>0/passed=0/errors=0, else `mixed`. | Directly implements always-pass/always-fail/unverifiable analysis. |
+| A75 | Extended human output adds `(passed/total runs)` or `(with w/N, without wo/N[, regression])` markers and an assertion-hygiene summary line when assertions exist; default human output and pre-case JSON `{"results":[]}` remain unchanged. | Human diagnostics for new modes without changing default contracts. |

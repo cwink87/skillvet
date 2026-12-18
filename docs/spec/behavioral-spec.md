@@ -586,6 +586,7 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
   }
   ```
 - E7.2 `results`, `cases`, and `assertions` are always arrays (`[]` when empty). `judge` is an object or `null`. `error` is always a string (`""` on success; non-empty on case error). `duration_ms` and `usage` are always present on case results; `usage` always has `prompt_tokens`, `completion_tokens`, and `total_tokens` integers.
+- E7.5 Default single-run output (`--runs 1`, no `--paired`) keeps the exact E7.1 case schema with no `runs`, `pass_rate`, `paired`, `summary`, or `assertion_hygiene` fields. Extended modes (`--runs > 1` or `--paired`) add: `pass_rate` and `runs` on each case; `paired` on each case when paired; top-level `summary` and `assertion_hygiene` (arrays always present). See E9–E11.
 - E7.3 Pre-case exit-3 errors (skill prerequisite, manifest, unreadable API key file) print `{"results":[]}` with `--json`; exit-2 usage/config errors print nothing to stdout. No ANSI in JSON; `-q` does not suppress JSON.
 - E7.4 Result ordering and fields other than `duration_ms` are deterministic for identical provider responses and manifest order; no timestamps. `duration_ms` is measured wall-clock time and may vary between runs.
 
@@ -601,9 +602,48 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
   - `<reason>` joins failed assertion descriptions `assertion <type> failed: <value>` and, when the judge failed, `judge failed: <reason>` with `; `.
 - E8.2 `-q/--quiet` suppresses human-readable stdout; exit codes and stderr errors remain.
 - E8.3 Color applies only to human labels (`ok`, `pass` green; `fail`, `error` red) under the same color-enable rules as R14.5; JSON/help/version are never colored.
-- E8.4 Help/version never call the provider. `skillcheck help eval`, `skillcheck eval --help`, and `-h` show eval help including usage, examples, flags (`--evals`, `--base-url`, `--model`, `--judge-model`, `--api-key-file`, `--timeout`, `--json`, `-q/--quiet`, `--no-color`, `-h/--help`), env vars, exit codes, and support URL.
+- E8.4 Help/version never call the provider. `skillcheck help eval`, `skillcheck eval --help`, and `-h` show eval help including usage, examples, flags (`--evals`, `--base-url`, `--model`, `--judge-model`, `--api-key-file`, `--timeout`, `--runs`, `--pass-threshold`, `--paired`, `--json`, `-q/--quiet`, `--no-color`, `-h/--help`), env vars, exit codes, and support URL.
 - E8.5 Root help/concise help list the `eval` command. Missing/extra eval paths print an error and concise eval usage to stderr, stdout empty, exit `2`. Unknown commands/flags follow R13 behavior. Eval-local flags and the path are order-independent after the `eval` subcommand; persistent flags work before/after the subcommand; `--` terminates flag parsing.
 - E8.6 `validate`, `lint`, `audit`, and `review` output and exit contracts remain unchanged.
+- E8.7 Default single-run human output (E8.1) is unchanged. Extended human output (`--runs > 1` or `--paired`):
+  - same header as E8.1 (`eval: ok` or `eval: <passed>/<total> cases passed`);
+  - non-paired runs: `  pass <id> (<passed>/<total> runs)` or `  fail <id> (<passed>/<total> runs): <reason>`; `  error <id>: <error>`;
+  - paired: `  pass <id> (with <w>/<N>, without <wo>/<N>)` or `  fail <id> (with <w>/<N>, without <wo>/<N>[, regression]): <reason>`; `  error <id>: <error>`; `<reason>` comes from the first failing with-skill run;
+  - after case lines, when the manifest has at least one assertion, one line: `assertion hygiene: <always_pass> always_pass, <always_fail> always_fail, <mixed> mixed, <unverifiable> unverifiable`;
+  - color applies only to labels (`ok`, `pass` green; `fail`, `error` red) as in E8.3; JSON/help/version never colored.
+
+
+### E9 — Repeat trials
+
+- E9.1 `eval` accepts `--runs N` (default `1`) and `--pass-threshold T` (default `1.0`). `N` must be an integer `>= 1`; `T` must satisfy `0 < T <= 1`. Invalid values are usage errors (stderr, stdout empty, exit `2`). Flags are order-independent after `eval`; persistent flags work before/after the subcommand.
+- E9.2 Each case is executed `N` times sequentially in run order `0..N-1`. Input files and the skill bundle are prepared once per case; a case-level input/bundle error aborts that case before runs.
+- E9.3 Each run performs execution (and judge when `expected_output` is present) using the same case prompt/input files and records: `passed`, `output`, `assertions` (in manifest order), `judge` (object or `null`), `error`, `duration_ms`, and `usage`. A run passes iff all assertions pass and (when run) the judge passes. Run error handling follows E5.3.
+- E9.4 A case's `pass_rate` is `passed_runs / N` (0 when no runs executed). A case passes iff it has no case-level error, `N` runs executed, and `pass_rate >= T`. With the default `T = 1.0`, every run must pass.
+- E9.5 If any run has an error, the case `error` is the first non-empty run error, the case does not pass, and the run continues remaining runs/cases; overall exit is `3` (precedence over `1`). Case-level input/bundle error produces `runs: []`, `pass_rate: 0`, `passed: false`, and non-empty `error`.
+- E9.6 For runs `N > 1` (or extended output), the case keeps existing aggregate fields: `output`, `assertions`, and `judge` are taken from the last run; `error` is the first non-empty run error; `duration_ms` and `usage` are summed across runs (case prep included in `duration_ms`); `runs` is the per-run array in run order.
+- E9.7 Exit codes remain E6 with threshold-based case pass: `0` all cases pass; `1` at least one case fails threshold and no errors; `2` usage/config error; `3` any case/run error.
+- E9.8 Extended JSON `summary` contains: `total_cases`, `passed_cases`, `failed_cases`, `error_cases`, `total_runs`, `passed_runs`, `failed_runs`, `error_runs`, `pass_rate` (`passed_runs / total_runs`, 0 if none), `duration_ms`, `usage`; when paired, a `paired` object contains `with_skill` and `without_skill` side summaries (`runs`, `passed_runs`, `failed_runs`, `error_runs`, `pass_rate`, `duration_ms`, `usage`), `delta` (with rate minus without rate), `regressions`, and `gains`. `error_cases` counts cases with non-empty `error`; `failed_cases` counts non-error cases that did not pass; `failed_runs` counts non-error runs that did not pass.
+
+### E10 — Paired evaluation
+
+- E10.1 `eval --paired` runs each case in two configurations: **with skill** (normal E3 bundle system message) and **without skill** (no skill bundle). Without-skill execution uses the same user message, model, input files, assertions, judge, and timeout, with system message: `You are an AI agent completing a task. Answer the user's request. Return only the final answer.`
+- E10.2 Execution order per case: for each run index `0..N-1`, execute with-skill then without-skill (each side runs execution and judge as applicable). Both sides use `--runs N` and `--pass-threshold T`.
+- E10.3 Top-level case fields represent the with-skill side (`passed`, `pass_rate`, `output`, `assertions`, `judge`, `error`, `duration_ms`, `usage`, `runs`). A `paired` object is added with:
+  - `without_skill`: side result with `passed`, `pass_rate`, `output`, `assertions`, `judge`, `error`, `duration_ms`, `usage`, `runs`;
+  - `delta`: `with_skill.pass_rate - without_skill.pass_rate`;
+  - `regression`: true iff without-skill side passes and with-skill side fails;
+  - `gain`: true iff with-skill side passes and without-skill side fails.
+- E10.4 A paired case's overall `passed` is true iff the with-skill side passes and `regression` is false. Case `error` is the first non-empty error from either side (or case-level input/bundle error); any side/run error sets case `error` and causes exit `3` (precedence over `1`).
+- E10.5 Paired exit codes: `0` all paired cases pass with no regressions/errors; `1` at least one case fails or regresses and no errors; `2` usage/config error; `3` any case/run error.
+- E10.6 `--paired` with `--runs N` runs each side `N` times; per-side `pass_rate` and `passed` use E9.4 threshold semantics. `--paired` with default runs `1` is an extended mode for output purposes (E7.5/E8.7).
+
+### E11 — Assertion hygiene
+
+- E11.1 When extended output is enabled (`--runs > 1` or `--paired`), eval reports assertion hygiene across all evaluated runs/configurations for each manifest assertion, in manifest case order then assertion order.
+- E11.2 Each entry has `case_id`, `index` (0-based assertion index), `type`, `value`, `passed` count, `failed` count, `errors` count, and `status`.
+- E11.3 Counts: for each run in with-skill and (when paired) without-skill configurations, if the assertion result at `index` exists, increment `passed` or `failed`; if the run errored before evaluating that assertion (or no runs executed), increment `errors` for the run/attempt when a run exists; no runs yields zero counts.
+- E11.4 Status: `unverifiable` if `passed == 0 && failed == 0`; else `always_pass` if `passed > 0 && failed == 0 && errors == 0`; else `always_fail` if `failed > 0 && passed == 0 && errors == 0`; else `mixed`.
+- E11.5 Extended JSON includes top-level `assertion_hygiene` (array, `[]` when no assertions) and `summary` (object). Extended human output includes the E8.7 hygiene summary line when assertions exist. Default single-run output omits both.
 
 
 ## Behavioral obligations
@@ -625,6 +665,7 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 - Finding codes are stable identifiers; messages are human-readable.
 - Output contains no timestamps and is deterministic for identical input/environment and provider responses.
 - Eval case results preserve manifest order; every case is attempted unless a pre-case prerequisite/manifest/config error aborts the run.
+- Eval default single-run output and human format remain unchanged; extended output is opt-in via `--runs > 1` or `--paired`.
 
 ### Negative requirements
 - Must not treat warnings as errors or non-zero exit.
@@ -648,6 +689,9 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 - Must not execute skill scripts or verification commands during eval.
 - Must not accept absolute or escaping input-file paths in eval manifests.
 - Must not stop remaining eval cases after a case-level input/provider error; exit `3` must take precedence over case failures.
+- Must not change default eval single-run JSON/human output when new flags are absent.
+- Must not send the skill bundle in without-skill paired runs.
+- Must not treat regressions as passes in paired mode.
 
 ### Edge cases
 - Empty body allowed; empty frontmatter is `frontmatter-not-mapping`; unclosed frontmatter; CRLF; duplicate YAML keys; frontmatter containing `---` only as delimiter.
@@ -665,6 +709,8 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 - Eval input-file caps at 65,536 bytes/file and 262,144 bytes total per case with UTF-8 rune-boundary truncation.
 - Eval judge runs when expected_output exists even if assertions fail; judge passes/fails with strict JSON; judge schema failure is a case error.
 - Eval pre-case input error with `--json` prints `{"results":[]}`; config error exits `2` with empty stdout.
+- Eval `--runs 0`/negative, non-integer runs, `--pass-threshold <= 0`, `> 1`, or non-numeric are usage errors (exit `2`).
+- Paired threshold edge: with pass rate below threshold and without at/above threshold is a regression; both below is a failure but not a regression; both at/above is a pass.
 
 ### Tie-breaking rules
 - Unknown fields sorted lexicographically; metadata violations sorted by rendered key; reference warnings in depth-first document order with dedupe by `(code, source, target)`; referenced-file size warnings before that file's reference warnings; errors before warnings in human output; results in argument order.
@@ -746,9 +792,13 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 | AC52 | V4, V6 | Review prompt version 2 includes all 11 rubric IDs in order (6 existing + 5 new), accepts new rubrics in responses, and invalidates v1 cache entries. |
 | AC53 | E4, E5, E7 | Eval captures provider token usage and per-case `duration_ms`; JSON case results always include both; missing usage defaults to zeros; human output unchanged. |
 
+| AC54 | E9 | Repeat trials: `--runs N` and `--pass-threshold T` validation, N sequential runs per case, per-case `pass_rate` and threshold pass rule, run-level results/aggregates, error precedence, exit codes. |
+| AC55 | E10 | Paired eval: with-skill vs without-skill runs, no-skill system prompt, paired `without_skill` side, delta/gain/regression, paired pass/exit semantics, paired + runs. |
+| AC56 | E11 | Assertion hygiene: counts across runs/configs, statuses always_pass/always_fail/mixed/unverifiable, manifest/assertion order, extended JSON/human output, default output unchanged. |
+
 ## Assumptions
 
-See `clarification-log.md` assumptions A1–A67.
+See `clarification-log.md` assumptions A1–A75.
 
 ## Glossary
 

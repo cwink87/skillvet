@@ -1236,3 +1236,481 @@ func TestE6_Eval_Metrics(t *testing.T) {
 		}
 	})
 }
+
+func TestE9_Eval_RepeatTrials(t *testing.T) {
+	t.Run("runs execute N times and aggregate pass rate", func(t *testing.T) {
+		dir := evalValidSkill(t)
+		writeEvalManifest(t, dir, evalManifestJSON(map[string]any{
+			"id":     "runs",
+			"prompt": "p",
+			"assertions": []map[string]any{
+				{"type": "contains", "value": "ok"},
+			},
+		}))
+		outputs := []string{"ok", "no", "ok"}
+		server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+			return http.StatusOK, chatEnvelopeUsage(outputs[call-1], call, call*2, call*3)
+		})
+		opts := evalOpts(server.URL)
+		opts.Runs = 3
+		res := skill.Eval(dir, opts)
+		if res.Error != "" || len(res.Cases) != 1 {
+			t.Fatalf("unexpected result: %+v", res)
+		}
+		c := res.Cases[0]
+		if c.Passed || c.Error != "" {
+			t.Fatalf("expected failed case without error, got %+v", c)
+		}
+		if c.PassRate != 2.0/3.0 {
+			t.Fatalf("expected pass rate 2/3, got %v", c.PassRate)
+		}
+		if len(c.Runs) != 3 {
+			t.Fatalf("expected 3 runs, got %d", len(c.Runs))
+		}
+		if c.Output != "ok" || len(c.Assertions) != 1 || !c.Assertions[0].Passed {
+			t.Fatalf("case fields should come from last run: %+v", c)
+		}
+		if !c.Runs[0].Passed || c.Runs[1].Passed || !c.Runs[2].Passed {
+			t.Fatalf("unexpected run results: %+v", c.Runs)
+		}
+		if c.Usage.PromptTokens != 6 || c.Usage.CompletionTokens != 12 || c.Usage.TotalTokens != 18 {
+			t.Fatalf("unexpected summed usage: %+v", c.Usage)
+		}
+		if c.DurationMS < 0 {
+			t.Fatalf("duration_ms must be non-negative: %+v", c)
+		}
+		if server.Calls != 3 {
+			t.Fatalf("expected 3 provider calls, got %d", server.Calls)
+		}
+		if res.Summary.TotalCases != 1 || res.Summary.PassedCases != 0 || res.Summary.FailedCases != 1 || res.Summary.ErrorCases != 0 {
+			t.Fatalf("unexpected summary case counts: %+v", res.Summary)
+		}
+		if res.Summary.TotalRuns != 3 || res.Summary.PassedRuns != 2 || res.Summary.FailedRuns != 1 || res.Summary.ErrorRuns != 0 {
+			t.Fatalf("unexpected summary run counts: %+v", res.Summary)
+		}
+		if res.Summary.PassRate != 2.0/3.0 || res.Summary.Usage.TotalTokens != 18 {
+			t.Fatalf("unexpected summary metrics: %+v", res.Summary)
+		}
+	})
+
+	t.Run("default threshold requires all runs", func(t *testing.T) {
+		dir := evalValidSkill(t)
+		writeEvalManifest(t, dir, evalManifestJSON(map[string]any{
+			"id":     "threshold",
+			"prompt": "p",
+			"assertions": []map[string]any{
+				{"type": "contains", "value": "ok"},
+			},
+		}))
+		server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+			if call == 1 {
+				return http.StatusOK, chatEnvelope("ok")
+			}
+			return http.StatusOK, chatEnvelope("no")
+		})
+		opts := evalOpts(server.URL)
+		opts.Runs = 2
+		res := skill.Eval(dir, opts)
+		if res.Cases[0].Passed || res.Cases[0].PassRate != 0.5 {
+			t.Fatalf("default threshold must require all runs: %+v", res.Cases[0])
+		}
+
+		opts.PassThreshold = 0.5
+		server2 := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+			if call == 1 {
+				return http.StatusOK, chatEnvelope("ok")
+			}
+			return http.StatusOK, chatEnvelope("no")
+		})
+		opts2 := evalOpts(server2.URL)
+		opts2.Runs = 2
+		opts2.PassThreshold = 0.5
+		res2 := skill.Eval(dir, opts2)
+		if !res2.Cases[0].Passed || res2.Cases[0].PassRate != 0.5 {
+			t.Fatalf("threshold 0.5 should pass at 0.5: %+v", res2.Cases[0])
+		}
+
+		opts2.PassThreshold = 0.51
+		server3 := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+			if call == 1 {
+				return http.StatusOK, chatEnvelope("ok")
+			}
+			return http.StatusOK, chatEnvelope("no")
+		})
+		opts3 := evalOpts(server3.URL)
+		opts3.Runs = 2
+		opts3.PassThreshold = 0.51
+		res3 := skill.Eval(dir, opts3)
+		if res3.Cases[0].Passed {
+			t.Fatalf("threshold 0.51 should fail at 0.5: %+v", res3.Cases[0])
+		}
+	})
+
+	t.Run("run error makes case error and continues runs", func(t *testing.T) {
+		dir := evalValidSkill(t)
+		writeEvalManifest(t, dir, evalManifestJSON(map[string]any{
+			"id":     "run-error",
+			"prompt": "p",
+			"assertions": []map[string]any{
+				{"type": "contains", "value": "ok"},
+			},
+		}))
+		server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+			if call == 1 {
+				return http.StatusInternalServerError, "boom"
+			}
+			return http.StatusOK, chatEnvelope("ok")
+		})
+		opts := evalOpts(server.URL)
+		opts.Runs = 2
+		res := skill.Eval(dir, opts)
+		c := res.Cases[0]
+		if c.Passed || c.Error == "" || len(c.Runs) != 2 {
+			t.Fatalf("expected run error case, got %+v", c)
+		}
+		if c.Runs[0].Error == "" || c.Runs[0].Passed || !c.Runs[1].Passed {
+			t.Fatalf("expected first run error and second pass: %+v", c.Runs)
+		}
+		if server.Calls != 2 {
+			t.Fatalf("expected 2 calls, got %d", server.Calls)
+		}
+	})
+
+	t.Run("input error yields empty runs", func(t *testing.T) {
+		dir := evalValidSkill(t)
+		writeEvalManifest(t, dir, evalManifestJSON(map[string]any{
+			"id":     "input-error",
+			"prompt": "p",
+			"assertions": []map[string]any{
+				{"type": "contains", "value": "ok"},
+			},
+			"input_files": []string{"missing.txt"},
+		}))
+		server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+			return http.StatusOK, chatEnvelope("ok")
+		})
+		opts := evalOpts(server.URL)
+		opts.Runs = 3
+		res := skill.Eval(dir, opts)
+		c := res.Cases[0]
+		if c.Passed || c.Error == "" || c.PassRate != 0 || len(c.Runs) != 0 {
+			t.Fatalf("expected input error with empty runs: %+v", c)
+		}
+		assertEvalNoCalls(t, server)
+	})
+
+	t.Run("paired runs execute both sides per run", func(t *testing.T) {
+		dir := evalValidSkill(t)
+		writeEvalManifest(t, dir, evalManifestJSON(map[string]any{
+			"id":     "paired-runs",
+			"prompt": "p",
+			"assertions": []map[string]any{
+				{"type": "contains", "value": "ok"},
+			},
+		}))
+		server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+			// Calls alternate with-skill, without-skill, with-skill, without-skill.
+			if call == 1 || call == 4 {
+				return http.StatusOK, chatEnvelope("ok")
+			}
+			return http.StatusOK, chatEnvelope("no")
+		})
+		opts := evalOpts(server.URL)
+		opts.Runs = 2
+		opts.PassThreshold = 0.5
+		opts.Paired = true
+		res := skill.Eval(dir, opts)
+		c := res.Cases[0]
+		if c.Error != "" || len(c.Runs) != 2 || len(c.Paired.WithoutSkill.Runs) != 2 {
+			t.Fatalf("unexpected paired runs result: %+v", c)
+		}
+		if !c.Runs[0].Passed || c.Runs[1].Passed || c.Paired.WithoutSkill.Runs[0].Passed || !c.Paired.WithoutSkill.Runs[1].Passed {
+			t.Fatalf("unexpected per-run results: with=%+v without=%+v", c.Runs, c.Paired.WithoutSkill.Runs)
+		}
+		if server.Calls != 4 {
+			t.Fatalf("expected 4 calls, got %d", server.Calls)
+		}
+	})
+
+	t.Run("invalid runs and threshold options", func(t *testing.T) {
+		dir := evalValidSkill(t)
+		writeEvalManifest(t, dir, evalManifestJSON(map[string]any{
+			"id":     "options",
+			"prompt": "p",
+			"assertions": []map[string]any{
+				{"type": "contains", "value": "ok"},
+			},
+		}))
+		opts := evalOpts("http://127.0.0.1:1")
+		opts.Runs = -1
+		if res := skill.Eval(dir, opts); res.Error == "" {
+			t.Fatal("expected negative runs error")
+		}
+		opts = evalOpts("http://127.0.0.1:1")
+		opts.PassThreshold = -0.1
+		if res := skill.Eval(dir, opts); res.Error == "" {
+			t.Fatal("expected negative threshold error")
+		}
+		opts = evalOpts("http://127.0.0.1:1")
+		opts.PassThreshold = 1.1
+		if res := skill.Eval(dir, opts); res.Error == "" {
+			t.Fatal("expected >1 threshold error")
+		}
+	})
+}
+
+func TestE10_Eval_Paired(t *testing.T) {
+	manifest := evalManifestJSON(map[string]any{
+		"id":     "paired",
+		"prompt": "p",
+		"assertions": []map[string]any{
+			{"type": "contains", "value": "ok"},
+		},
+	})
+
+	t.Run("without-skill request omits bundle and gain reported", func(t *testing.T) {
+		dir := evalValidSkill(t)
+		writeEvalManifest(t, dir, manifest)
+		server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+			if call == 1 {
+				return http.StatusOK, chatEnvelope("ok")
+			}
+			return http.StatusOK, chatEnvelope("no")
+		})
+		opts := evalOpts(server.URL)
+		opts.Paired = true
+		res := skill.Eval(dir, opts)
+		if res.Error != "" || len(res.Cases) != 1 {
+			t.Fatalf("unexpected result: %+v", res)
+		}
+		c := res.Cases[0]
+		if !c.Passed || c.Paired == nil {
+			t.Fatalf("expected paired pass with gain: %+v", c)
+		}
+		if !c.Paired.Gain || c.Paired.Regression || c.Paired.Delta != 1.0 {
+			t.Fatalf("unexpected paired comparison: %+v", c.Paired)
+		}
+		if c.Paired.WithoutSkill.Passed || c.Paired.WithoutSkill.PassRate != 0 || len(c.Paired.WithoutSkill.Runs) != 1 {
+			t.Fatalf("unexpected without-skill result: %+v", c.Paired.WithoutSkill)
+		}
+		if server.Calls != 2 {
+			t.Fatalf("expected 2 calls, got %d", server.Calls)
+		}
+		withSystem := server.Requests[0].Messages[0].Content
+		withoutSystem := server.Requests[1].Messages[0].Content
+		if !strings.Contains(withSystem, `"manifest"`) {
+			t.Fatalf("with-skill system message missing bundle: %s", withSystem)
+		}
+		if strings.Contains(withoutSystem, `"manifest"`) || strings.Contains(withoutSystem, "SKILL.md") {
+			t.Fatalf("without-skill system message must not include bundle: %s", withoutSystem)
+		}
+		if withoutSystem != "You are an AI agent completing a task. Answer the user's request. Return only the final answer." {
+			t.Fatalf("unexpected without-skill system prompt: %q", withoutSystem)
+		}
+		if server.Requests[0].Messages[1].Content != server.Requests[1].Messages[1].Content {
+			t.Fatalf("paired sides must receive the same user message")
+		}
+		if res.Summary.Paired == nil || res.Summary.Paired.Gains != 1 || res.Summary.Paired.Regressions != 0 || res.Summary.Paired.Delta != 1.0 {
+			t.Fatalf("unexpected paired summary: %+v", res.Summary.Paired)
+		}
+		if res.Summary.Paired.WithSkill.PassedRuns != 1 || res.Summary.Paired.WithoutSkill.FailedRuns != 1 {
+			t.Fatalf("unexpected paired side summaries: %+v", res.Summary.Paired)
+		}
+	})
+
+	t.Run("regression fails paired case", func(t *testing.T) {
+		dir := evalValidSkill(t)
+		writeEvalManifest(t, dir, manifest)
+		server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+			if call == 1 {
+				return http.StatusOK, chatEnvelope("no")
+			}
+			return http.StatusOK, chatEnvelope("ok")
+		})
+		opts := evalOpts(server.URL)
+		opts.Paired = true
+		res := skill.Eval(dir, opts)
+		c := res.Cases[0]
+		if c.Passed || c.Error != "" || c.Paired == nil || !c.Paired.Regression || c.Paired.Gain || c.Paired.Delta != -1.0 {
+			t.Fatalf("unexpected regression result: %+v", c)
+		}
+		if !c.Paired.WithoutSkill.Passed || c.Paired.WithoutSkill.PassRate != 1 {
+			t.Fatalf("unexpected without-skill side: %+v", c.Paired.WithoutSkill)
+		}
+		if res.Summary.Paired == nil || res.Summary.Paired.Regressions != 1 || res.Summary.Paired.Gains != 0 {
+			t.Fatalf("unexpected regression summary: %+v", res.Summary.Paired)
+		}
+	})
+
+	t.Run("both fail is failure but not regression", func(t *testing.T) {
+		dir := evalValidSkill(t)
+		writeEvalManifest(t, dir, manifest)
+		server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+			return http.StatusOK, chatEnvelope("no")
+		})
+		opts := evalOpts(server.URL)
+		opts.Paired = true
+		res := skill.Eval(dir, opts)
+		c := res.Cases[0]
+		if c.Passed || c.Paired.Regression || c.Paired.Gain || c.Paired.Delta != 0 {
+			t.Fatalf("both-fail should not be regression/gain: %+v", c.Paired)
+		}
+	})
+
+	t.Run("paired judge runs for both sides", func(t *testing.T) {
+		dir := evalValidSkill(t)
+		writeEvalManifest(t, dir, evalManifestJSON(map[string]any{
+			"id":              "paired-judge",
+			"prompt":          "p",
+			"expected_output": "expected",
+		}))
+		server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+			switch call {
+			case 1:
+				return http.StatusOK, chatEnvelope("with actual")
+			case 2:
+				return http.StatusOK, chatEnvelope(evalJudgeContent(true, "ok", "e"))
+			case 3:
+				return http.StatusOK, chatEnvelope("without actual")
+			default:
+				return http.StatusOK, chatEnvelope(evalJudgeContent(false, "bad", "e"))
+			}
+		})
+		opts := evalOpts(server.URL)
+		opts.Paired = true
+		res := skill.Eval(dir, opts)
+		c := res.Cases[0]
+		if server.Calls != 4 {
+			t.Fatalf("expected 4 calls (2 sides x exec+judge), got %d", server.Calls)
+		}
+		if !c.Passed || c.Judge == nil || !c.Judge.Passed || c.Paired.WithoutSkill.Judge == nil || c.Paired.WithoutSkill.Judge.Passed {
+			t.Fatalf("unexpected paired judge results: %+v", c)
+		}
+	})
+
+	t.Run("without-skill error makes case error", func(t *testing.T) {
+		dir := evalValidSkill(t)
+		writeEvalManifest(t, dir, manifest)
+		server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+			if call == 1 {
+				return http.StatusOK, chatEnvelope("ok")
+			}
+			return http.StatusInternalServerError, "boom"
+		})
+		opts := evalOpts(server.URL)
+		opts.Paired = true
+		res := skill.Eval(dir, opts)
+		c := res.Cases[0]
+		if c.Passed || c.Error == "" || c.Paired == nil || c.Paired.WithoutSkill.Error == "" {
+			t.Fatalf("expected without-skill error to surface: %+v", c)
+		}
+	})
+}
+
+func TestE11_Eval_AssertionHygiene(t *testing.T) {
+	t.Run("statuses across runs and case errors", func(t *testing.T) {
+		dir := evalValidSkill(t)
+		writeEvalManifest(t, dir, evalManifestJSON(
+			map[string]any{
+				"id":     "c1",
+				"prompt": "p1",
+				"assertions": []map[string]any{
+					{"type": "contains", "value": "x"},
+					{"type": "contains", "value": "never"},
+					{"type": "contains", "value": "z"},
+				},
+			},
+			map[string]any{
+				"id":     "c2",
+				"prompt": "p2",
+				"assertions": []map[string]any{
+					{"type": "contains", "value": "ok"},
+				},
+			},
+		))
+		server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+			switch call {
+			case 1:
+				return http.StatusOK, chatEnvelope("x z")
+			case 2:
+				return http.StatusOK, chatEnvelope("x a")
+			default:
+				return http.StatusInternalServerError, "boom"
+			}
+		})
+		opts := evalOpts(server.URL)
+		opts.Runs = 2
+		res := skill.Eval(dir, opts)
+		if res.Error != "" || len(res.AssertionHygiene) != 4 {
+			t.Fatalf("unexpected hygiene result: %+v", res.AssertionHygiene)
+		}
+		want := []struct {
+			caseID string
+			index  int
+			status string
+			passed int
+			failed int
+			errors int
+		}{
+			{"c1", 0, "always_pass", 2, 0, 0},
+			{"c1", 1, "always_fail", 0, 2, 0},
+			{"c1", 2, "mixed", 1, 1, 0},
+			{"c2", 0, "unverifiable", 0, 0, 2},
+		}
+		for i, w := range want {
+			h := res.AssertionHygiene[i]
+			if h.CaseID != w.caseID || h.Index != w.index || h.Status != w.status || h.Passed != w.passed || h.Failed != w.failed || h.Errors != w.errors {
+				t.Fatalf("hygiene[%d]: want %+v, got %+v", i, w, h)
+			}
+		}
+		if res.AssertionHygiene[0].Type != "contains" || res.AssertionHygiene[0].Value != "x" {
+			t.Fatalf("hygiene should include assertion type/value: %+v", res.AssertionHygiene[0])
+		}
+	})
+
+	t.Run("paired hygiene aggregates both sides", func(t *testing.T) {
+		dir := evalValidSkill(t)
+		writeEvalManifest(t, dir, evalManifestJSON(map[string]any{
+			"id":     "paired-hygiene",
+			"prompt": "p",
+			"assertions": []map[string]any{
+				{"type": "contains", "value": "ok"},
+			},
+		}))
+		server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+			if call == 1 {
+				return http.StatusOK, chatEnvelope("ok")
+			}
+			return http.StatusOK, chatEnvelope("no")
+		})
+		opts := evalOpts(server.URL)
+		opts.Paired = true
+		res := skill.Eval(dir, opts)
+		if len(res.AssertionHygiene) != 1 {
+			t.Fatalf("expected 1 hygiene entry, got %+v", res.AssertionHygiene)
+		}
+		h := res.AssertionHygiene[0]
+		if h.Passed != 1 || h.Failed != 1 || h.Errors != 0 || h.Status != "mixed" {
+			t.Fatalf("unexpected paired hygiene: %+v", h)
+		}
+	})
+
+	t.Run("no assertions yields empty non-nil hygiene", func(t *testing.T) {
+		dir := evalValidSkill(t)
+		writeEvalManifest(t, dir, evalManifestJSON(map[string]any{
+			"id":              "judge-only",
+			"prompt":          "p",
+			"expected_output": "expected",
+		}))
+		server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+			if call == 1 {
+				return http.StatusOK, chatEnvelope("actual")
+			}
+			return http.StatusOK, chatEnvelope(evalJudgeContent(true, "ok", "e"))
+		})
+		res := skill.Eval(dir, evalOpts(server.URL))
+		if res.AssertionHygiene == nil || len(res.AssertionHygiene) != 0 {
+			t.Fatalf("expected empty non-nil hygiene, got %#v", res.AssertionHygiene)
+		}
+	})
+}

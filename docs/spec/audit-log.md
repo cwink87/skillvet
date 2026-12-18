@@ -500,3 +500,60 @@ all pass; build wrote ./skillcheck
 - **Functional correctness:** 180/180 top-level tests pass; AC1–AC53 covered.
 - **Regressions:** 0 existing tests weakened; `validate`, `audit`, and human output/exit contracts unchanged.
 - **Human calibration:** predicted all tests pass after implementation; actual 180/180 pass, 0 failures.
+
+## Follow-up 8 — Research-guided Phase 2
+
+**Approvals:** Phase 2 contract confirmed via clarification Q40–Q42 (all-runs-pass default + configurable threshold; paired with/without skill failing on failure or regression; preserve default output and extend JSON/human only for new modes). Behavioral spec additions (E7.5, E8.4/E8.7, E9–E11, AC54–AC56, assumptions A68–A75) and Follow-up 8 plan approved before implementation.
+
+### TDD evidence
+
+1. **Task P2-A (eval core):** Added failing `TestE9_Eval_RepeatTrials`, `TestE10_Eval_Paired`, `TestE11_Eval_AssertionHygiene`; `go test` failed on missing options/types. Implemented repeat runs, paired with/without-skill execution, summary, assertion hygiene; fixed three inverted test expectations; tests passed.
+2. **Task P2-B (CLI/output):** Added failing CLI tests for `--runs`, `--pass-threshold`, `--paired`, extended human/JSON output, assertion hygiene, and help flags; tests failed on unknown flags. Implemented flags/validation, extended renderers, help updates; updated extended human expectations to include the hygiene line; tests passed.
+3. **Task P2-C (docs):** Extended README topic test first; failed on missing `--runs`; updated README, `NOTES.md` Phase 2 checkboxes, and spec docs; tests passed.
+
+### Changes
+
+- `internal/skill/eval.go` — `Runs`, `PassThreshold`, `Paired` options; per-run execution; side aggregation; paired comparison (`delta`, `gain`, `regression`); summary and assertion-hygiene computation; no-skill system prompt; default single-run behavior preserved.
+- `internal/skill/eval_test.go` — `TestE9_*`, `TestE10_*`, `TestE11_*`.
+- `internal/cli/run.go` — eval flags `--runs`, `--pass-threshold`, `--paired`; validation; extended JSON (`pass_rate`, `runs`, `paired`, `summary`, `assertion_hygiene`) and extended human output; default output unchanged.
+- `internal/cli/run_test.go` — Phase 2 CLI tests and updated help/README topic expectations.
+- `README.md`, `NOTES.md` — Phase 2 docs and checkboxes.
+- `docs/spec/{behavioral-spec,clarification-log,context-map,plan,audit-log}.md` — spec/plan/audit updates.
+
+### Verification evidence
+
+```text
+$ mise exec -- go test ./...
+ok  	github.com/cwink/skillcheck/internal/cli	0.531s
+ok  	github.com/cwink/skillcheck/internal/skill	(cached)
+
+$ mise exec -- go vet ./...
+(no output, exit 0)
+
+$ mise exec -- go build ./...
+(no output, exit 0)
+
+$ mise exec -- golangci-lint run
+0 issues.
+
+$ mise run test && mise run lint && mise run build
+all pass; build wrote ./skillcheck
+```
+
+- Test count: 186 top-level `--- PASS` tests, 0 failures.
+- Smoke: `skillcheck validate`/`lint` on `.agents/skills/skillcheck` and `.agents/skills/idea-to-implementation` remain clean.
+- File inventory: modified files match declared Follow-up 8 scope (`internal/skill/{eval,eval_test}.go`, `internal/cli/{run,run_test}.go`, `README.md`, `NOTES.md`, `docs/spec/*`). Untracked `.agents/skills/idea-to-implementation/` and research docs remain untouched.
+
+### Follow-up 8 requirement evidence
+
+| Requirement | Tests |
+|-------------|-------|
+| E9 (AC54) | `TestE9_Eval_RepeatTrials`, `TestE9_Eval_RepeatTrialsCLI` |
+| E10 (AC55) | `TestE10_Eval_Paired`, `TestE10_Eval_PairedCLI` |
+| E11 (AC56) | `TestE11_Eval_AssertionHygiene`, `TestE11_Eval_AssertionHygieneCLI` |
+
+### Updated measurements
+
+- **Functional correctness:** 186/186 top-level tests pass; AC1–AC56 covered.
+- **Regressions:** 0 existing tests weakened; default single-run JSON/human output unchanged.
+- **Human calibration:** predicted all tests pass after implementation; actual 186/186 pass, 0 failures.

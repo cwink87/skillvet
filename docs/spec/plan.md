@@ -558,3 +558,51 @@
 - `mise exec -- golangci-lint run`
 - `mise run test && mise run lint && mise run build`
 - `git status --porcelain`
+
+---
+
+## Follow-up 8 — Research-guided Phase 2
+
+**Scope:** implement Phase 2 from `NOTES.md`: eval repeat trials (`--runs`, `--pass-threshold`), paired with-skill/without-skill evaluation (`--paired`), and assertion hygiene reporting. Default single-run output/exit contracts remain unchanged; extended output applies only when `--runs > 1` or `--paired`.
+
+**Declared file scope:**
+- `internal/skill/eval.go`
+- `internal/skill/eval_test.go`
+- `internal/cli/run.go`
+- `internal/cli/run_test.go`
+- `README.md`
+- `NOTES.md`
+- `docs/spec/{behavioral-spec,clarification-log,context-map,plan,audit-log}.md`
+
+### Task P2-A — Eval core: repeat trials, paired runs, assertion hygiene (E9–E11, AC54–AC56)
+
+**Tests first (`internal/skill/eval_test.go`, must fail before implementation):**
+- `TestE9_Eval_RepeatTrials`: `Runs` executes N times per case; run order; per-run output/assertions/judge/error/metrics; `pass_rate`; default threshold 1.0; custom threshold boundary; case aggregate fields from last run; any run error -> case error and remaining runs/cases continue; case-level input error produces empty runs/pass_rate 0; usage/duration sums.
+- `TestE10_Eval_Paired`: per-run order with-skill then without-skill; without-skill request has no skill bundle and uses no-skill system prompt; same user message/input/assertions/judge; per-side pass rates; delta/gain/regression at threshold boundaries; paired case passed = with passed && !regression; errors from either side; paired + runs N; default options still single-run.
+- `TestE11_Eval_AssertionHygiene`: counts/statuses always_pass, always_fail, mixed, unverifiable across runs and paired sides; manifest/assertion ordering; no assertions -> empty; errors count for unevaluated assertions; summary counts/pass rates/duration/usage.
+
+**Implementation:** extend `EvalOptions`, result models, per-case run execution helpers, paired without-skill execution, summary/hygiene aggregation; preserve existing single-run behavior.
+
+### Task P2-B — Eval CLI flags and extended output (E7.5, E8.4/E8.7, E9–E11)
+
+**Tests first (`internal/cli/run_test.go`, must fail before implementation):**
+- `TestE9_Eval_RepeatTrialsCLI`: `--runs N`, `--pass-threshold T` validation (0/negative/non-integer runs, threshold <=0/>1/non-numeric exit 2); exit 0/1/3 with thresholds; extended human lines `(passed/total runs)`; extended JSON `pass_rate`, `runs`, `summary`, `assertion_hygiene`; default single-run JSON/human unchanged.
+- `TestE10_Eval_PairedCLI`: `--paired` exit 0 no regression, exit 1 failure/regression, exit 3 error precedence; paired JSON `without_skill`/`delta`/`regression`/`gain` and summary paired; paired human lines `(with w/N, without wo/N[, regression])`; `--paired --runs N`; flags order-independent.
+- `TestE11_Eval_AssertionHygieneCLI`: extended JSON hygiene statuses/counts and human hygiene summary line; no hygiene line/field in default mode.
+- Update help tests to include `--runs`, `--pass-threshold`, `--paired`; keep other commands unchanged.
+
+**Implementation:** add eval-local flags, validation, pass options to `skill.Eval`, extend `writeEvalJSON`/`writeEvalHuman` only for extended modes, preserve pre-case `{"results":[]}`.
+
+### Task P2-C — Docs and verification
+
+- Update `README.md` with `--runs`, `--pass-threshold`, `--paired`, extended JSON/human output, summary and assertion hygiene schemas, exit semantics.
+- Mark Phase 2 items complete in `NOTES.md`.
+- Update `docs/spec/audit-log.md` with approvals, TDD evidence, inventory, verification, measurements.
+
+**Verification commands:**
+- `mise exec -- go test ./...`
+- `mise exec -- go vet ./...`
+- `mise exec -- go build ./...`
+- `mise exec -- golangci-lint run`
+- `mise run test && mise run lint && mise run build`
+- `git status --porcelain`

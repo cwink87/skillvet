@@ -31,9 +31,9 @@ Goal: implement all three phases while keeping `validate` deterministic and spec
 
 ### Phase 2 — evaluation depth
 
-- [ ] **Eval repeat trials**: `--runs N` with per-case pass rate and aggregate stats; define pass rule (default all runs pass or configurable threshold, e.g. `--pass-threshold`).
-- [ ] **Eval paired mode**: `--paired` (with skill vs without skill, or baseline/previous version) reporting per-case results, skill lift/regressions, aggregate pass rates and deltas; keep default single-run behavior unchanged.
-- [ ] **Assertion hygiene**: across runs/paired configurations, report assertions that always pass, always fail, or are unverifiable.
+- [x] **Eval repeat trials**: `--runs N` with per-case pass rate and aggregate stats; define pass rule (default all runs pass or configurable threshold, e.g. `--pass-threshold`).
+- [x] **Eval paired mode**: `--paired` (with skill vs without skill, or baseline/previous version) reporting per-case results, skill lift/regressions, aggregate pass rates and deltas; keep default single-run behavior unchanged.
+- [x] **Assertion hygiene**: across runs/paired configurations, report assertions that always pass, always fail, or are unverifiable.
 
 ### Phase 3 — description and workflow optimization
 

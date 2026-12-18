@@ -24,16 +24,20 @@ The bundle is provided as JSON with a manifest and file contents.`
 Return ONLY a JSON object with this schema:
 {"passed":true,"reason":"short explanation","evidence":"concrete evidence from the output"}
 Do not use markdown fences. Do not include any other text.`
+	evalNoSkillSystemPrompt = `You are an AI agent completing a task. Answer the user's request. Return only the final answer.`
 )
 
-// EvalOptions configures a single-run LLM behavioral eval.
+// EvalOptions configures a single-run or extended LLM behavioral eval.
 type EvalOptions struct {
-	BaseURL    string
-	Model      string
-	JudgeModel string
-	APIKey     string
-	Timeout    time.Duration
-	EvalsPath  string
+	BaseURL       string
+	Model         string
+	JudgeModel    string
+	APIKey        string
+	Timeout       time.Duration
+	EvalsPath     string
+	Runs          int
+	PassThreshold float64
+	Paired        bool
 }
 
 // EvalAssertionResult is the outcome of one deterministic output assertion.
@@ -50,16 +54,15 @@ type EvalJudgeResult struct {
 	Evidence string `json:"evidence"`
 }
 
-// EvalUsage is the aggregated token usage for one eval case.
+// EvalUsage is the aggregated token usage for one eval case or side.
 type EvalUsage struct {
 	PromptTokens     int `json:"prompt_tokens"`
 	CompletionTokens int `json:"completion_tokens"`
 	TotalTokens      int `json:"total_tokens"`
 }
 
-// EvalCaseResult is the outcome of one eval case.
-type EvalCaseResult struct {
-	ID         string                `json:"id"`
+// EvalRunResult is the outcome of one execution/judge trial.
+type EvalRunResult struct {
 	Passed     bool                  `json:"passed"`
 	Output     string                `json:"output"`
 	Assertions []EvalAssertionResult `json:"assertions"`
@@ -69,11 +72,97 @@ type EvalCaseResult struct {
 	Usage      EvalUsage             `json:"usage"`
 }
 
+// EvalSideResult is the aggregate outcome of one paired configuration side.
+type EvalSideResult struct {
+	Passed     bool                  `json:"passed"`
+	PassRate   float64               `json:"pass_rate"`
+	Output     string                `json:"output"`
+	Assertions []EvalAssertionResult `json:"assertions"`
+	Judge      *EvalJudgeResult      `json:"judge"`
+	Error      string                `json:"error"`
+	DurationMS int64                 `json:"duration_ms"`
+	Usage      EvalUsage             `json:"usage"`
+	Runs       []EvalRunResult       `json:"runs"`
+}
+
+// EvalPairedResult compares with-skill and without-skill sides of a case.
+type EvalPairedResult struct {
+	WithoutSkill EvalSideResult `json:"without_skill"`
+	Delta        float64        `json:"delta"`
+	Regression   bool           `json:"regression"`
+	Gain         bool           `json:"gain"`
+}
+
+// EvalCaseResult is the outcome of one eval case.
+type EvalCaseResult struct {
+	ID         string                `json:"id"`
+	Passed     bool                  `json:"passed"`
+	PassRate   float64               `json:"pass_rate"`
+	Output     string                `json:"output"`
+	Assertions []EvalAssertionResult `json:"assertions"`
+	Judge      *EvalJudgeResult      `json:"judge"`
+	Error      string                `json:"error"`
+	DurationMS int64                 `json:"duration_ms"`
+	Usage      EvalUsage             `json:"usage"`
+	Runs       []EvalRunResult       `json:"runs"`
+	Paired     *EvalPairedResult     `json:"paired,omitempty"`
+}
+
+// EvalSideSummary aggregates one paired configuration side across cases.
+type EvalSideSummary struct {
+	Runs       int       `json:"runs"`
+	PassedRuns int       `json:"passed_runs"`
+	FailedRuns int       `json:"failed_runs"`
+	ErrorRuns  int       `json:"error_runs"`
+	PassRate   float64   `json:"pass_rate"`
+	DurationMS int64     `json:"duration_ms"`
+	Usage      EvalUsage `json:"usage"`
+}
+
+// EvalPairedSummary aggregates paired comparisons across cases.
+type EvalPairedSummary struct {
+	WithSkill    EvalSideSummary `json:"with_skill"`
+	WithoutSkill EvalSideSummary `json:"without_skill"`
+	Delta        float64         `json:"delta"`
+	Regressions  int             `json:"regressions"`
+	Gains        int             `json:"gains"`
+}
+
+// EvalSummary aggregates case/run statistics for extended output.
+type EvalSummary struct {
+	TotalCases  int                `json:"total_cases"`
+	PassedCases int                `json:"passed_cases"`
+	FailedCases int                `json:"failed_cases"`
+	ErrorCases  int                `json:"error_cases"`
+	TotalRuns   int                `json:"total_runs"`
+	PassedRuns  int                `json:"passed_runs"`
+	FailedRuns  int                `json:"failed_runs"`
+	ErrorRuns   int                `json:"error_runs"`
+	PassRate    float64            `json:"pass_rate"`
+	DurationMS  int64              `json:"duration_ms"`
+	Usage       EvalUsage          `json:"usage"`
+	Paired      *EvalPairedSummary `json:"paired,omitempty"`
+}
+
+// EvalAssertionHygiene reports assertion behavior across all runs/configurations.
+type EvalAssertionHygiene struct {
+	CaseID string `json:"case_id"`
+	Index  int    `json:"index"`
+	Type   string `json:"type"`
+	Value  string `json:"value"`
+	Passed int    `json:"passed"`
+	Failed int    `json:"failed"`
+	Errors int    `json:"errors"`
+	Status string `json:"status"`
+}
+
 // EvalResult is the outcome of evaluating one skill directory.
 type EvalResult struct {
-	Path  string
-	Cases []EvalCaseResult
-	Error string
+	Path             string
+	Cases            []EvalCaseResult
+	Error            string
+	Summary          EvalSummary
+	AssertionHygiene []EvalAssertionHygiene
 }
 
 type evalManifest struct {
@@ -131,11 +220,25 @@ type rawEvalJudge struct {
 	Evidence json.RawMessage `json:"evidence"`
 }
 
-// Eval runs a single-run LLM behavioral eval on one skill directory.
+// Eval runs a single-run or extended LLM behavioral eval on one skill directory.
 func Eval(pathArg string, opts EvalOptions) (res EvalResult) {
 	res = EvalResult{Path: pathArg}
 	if opts.Timeout <= 0 {
 		opts.Timeout = evalDefaultTimeout
+	}
+	if opts.Runs == 0 {
+		opts.Runs = 1
+	}
+	if opts.Runs < 0 {
+		res.Error = "eval runs must be at least 1"
+		return res
+	}
+	if opts.PassThreshold == 0 {
+		opts.PassThreshold = 1.0
+	}
+	if opts.PassThreshold < 0 || opts.PassThreshold > 1 {
+		res.Error = "eval pass threshold must be greater than 0 and at most 1"
+		return res
 	}
 	if strings.TrimSpace(opts.BaseURL) == "" {
 		res.Error = "eval base URL is required"
@@ -228,100 +331,311 @@ func Eval(pathArg string, opts EvalOptions) (res EvalResult) {
 	manifestDir := filepath.Dir(manifestPath)
 	manifestRel := relIfInsideSkill(abs, manifestPath)
 	res.Cases = make([]EvalCaseResult, 0, len(cases))
-
 	for _, c := range cases {
-		start := time.Now()
-		cr := EvalCaseResult{
-			ID:         c.id,
-			Assertions: make([]EvalAssertionResult, 0),
-		}
-		var caseUsage chatUsage
-		finish := func(cr EvalCaseResult) {
-			cr.DurationMS = time.Since(start).Milliseconds()
-			cr.Usage = EvalUsage(caseUsage)
-			res.Cases = append(res.Cases, cr)
-		}
+		res.Cases = append(res.Cases, evalOneCase(c, opts, judgeModel, abs, manifestDir, manifestRel, baseBundle))
+	}
+	res.AssertionHygiene = computeEvalAssertionHygiene(cases, res.Cases)
+	res.Summary = computeEvalSummary(res.Cases, opts.Paired)
+	return res
+}
 
-		exclude := make(map[string]bool)
-		if manifestRel != "" {
-			exclude[manifestRel] = true
+func evalOneCase(c evalCase, opts EvalOptions, judgeModel, skillAbs, manifestDir, manifestRel string, baseBundle []byte) EvalCaseResult {
+	caseStart := time.Now()
+	cr := EvalCaseResult{
+		ID:         c.id,
+		Assertions: make([]EvalAssertionResult, 0),
+		Runs:       make([]EvalRunResult, 0),
+	}
+	fail := func(message string) EvalCaseResult {
+		cr.Passed = false
+		cr.PassRate = 0
+		cr.Error = message
+		cr.DurationMS = time.Since(caseStart).Milliseconds()
+		cr.Usage = EvalUsage{}
+		if opts.Paired {
+			cr.Paired = &EvalPairedResult{WithoutSkill: emptyEvalSide()}
 		}
-		for _, p := range c.inputFiles {
-			if target, pathErr := resolveEvalInputPath(manifestDir, p); pathErr == nil {
-				if rel := relIfInsideSkill(abs, target); rel != "" {
-					exclude[rel] = true
-				}
+		return cr
+	}
+
+	exclude := make(map[string]bool)
+	if manifestRel != "" {
+		exclude[manifestRel] = true
+	}
+	for _, p := range c.inputFiles {
+		if target, pathErr := resolveEvalInputPath(manifestDir, p); pathErr == nil {
+			if rel := relIfInsideSkill(skillAbs, target); rel != "" {
+				exclude[rel] = true
 			}
 		}
+	}
+	files, err := loadEvalInputFiles(manifestDir, c.inputFiles)
+	if err != nil {
+		return fail(err.Error())
+	}
+	bundleJSON, err := filterReviewBundle(baseBundle, exclude)
+	if err != nil {
+		return fail(fmt.Sprintf("build eval bundle: %v", err))
+	}
+	userData, err := json.Marshal(evalUserMessage{Prompt: c.prompt, InputFiles: files})
+	if err != nil {
+		return fail(fmt.Sprintf("marshal eval prompt: %v", err))
+	}
+	prepDuration := time.Since(caseStart)
+	systemWith := evalSystemPrompt + "\n\n" + string(bundleJSON)
 
-		files, err := loadEvalInputFiles(manifestDir, c.inputFiles)
-		if err != nil {
-			cr.Error = err.Error()
-			finish(cr)
-			continue
+	withRuns := make([]EvalRunResult, 0, opts.Runs)
+	withoutRuns := make([]EvalRunResult, 0, opts.Runs)
+	for i := 0; i < opts.Runs; i++ {
+		withRuns = append(withRuns, executeEvalRun(opts, judgeModel, systemWith, string(userData), c))
+		if opts.Paired {
+			withoutRuns = append(withoutRuns, executeEvalRun(opts, judgeModel, evalNoSkillSystemPrompt, string(userData), c))
 		}
-		bundleJSON, err := filterReviewBundle(baseBundle, exclude)
-		if err != nil {
-			cr.Error = fmt.Sprintf("build eval bundle: %v", err)
-			finish(cr)
-			continue
-		}
-		userData, err := json.Marshal(evalUserMessage{Prompt: c.prompt, InputFiles: files})
-		if err != nil {
-			cr.Error = fmt.Sprintf("marshal eval prompt: %v", err)
-			finish(cr)
-			continue
-		}
-		system := evalSystemPrompt + "\n\n" + string(bundleJSON)
-		output, execUsage, err := postChatCompletion(chatOptions{
-			BaseURL: opts.BaseURL,
-			APIKey:  opts.APIKey,
-			Timeout: opts.Timeout,
-		}, "eval", opts.Model, []chatMessage{
-			{Role: "system", Content: system},
-			{Role: "user", Content: string(userData)},
+	}
+
+	withSide := aggregateEvalSide(withRuns, opts.PassThreshold)
+	withSide.DurationMS += prepDuration.Milliseconds()
+	cr.PassRate = withSide.PassRate
+	cr.Output = withSide.Output
+	cr.Assertions = withSide.Assertions
+	cr.Judge = withSide.Judge
+	cr.DurationMS = withSide.DurationMS
+	cr.Usage = withSide.Usage
+	cr.Runs = withRuns
+
+	if !opts.Paired {
+		cr.Passed = withSide.Passed
+		cr.Error = withSide.Error
+		return cr
+	}
+
+	withoutSide := aggregateEvalSide(withoutRuns, opts.PassThreshold)
+	delta := withSide.PassRate - withoutSide.PassRate
+	regression := withoutSide.Passed && !withSide.Passed
+	gain := withSide.Passed && !withoutSide.Passed
+	cr.Error = firstNonEmpty(withSide.Error, withoutSide.Error)
+	cr.Paired = &EvalPairedResult{
+		WithoutSkill: withoutSide,
+		Delta:        delta,
+		Regression:   regression,
+		Gain:         gain,
+	}
+	cr.Passed = withSide.Passed && !regression && cr.Error == ""
+	return cr
+}
+
+func executeEvalRun(opts EvalOptions, judgeModel, system, userData string, c evalCase) EvalRunResult {
+	start := time.Now()
+	run := EvalRunResult{Assertions: make([]EvalAssertionResult, 0)}
+	output, execUsage, err := postChatCompletion(chatOptions{
+		BaseURL: opts.BaseURL,
+		APIKey:  opts.APIKey,
+		Timeout: opts.Timeout,
+	}, "eval", opts.Model, []chatMessage{
+		{Role: "system", Content: system},
+		{Role: "user", Content: userData},
+	})
+	usage := execUsage
+	if err != nil {
+		run.Error = err.Error()
+		run.DurationMS = time.Since(start).Milliseconds()
+		run.Usage = EvalUsage(usage)
+		return run
+	}
+	run.Output = output
+	allAssertionsPass := true
+	for _, a := range c.assertions {
+		passed := evalAssertionPass(a, output)
+		run.Assertions = append(run.Assertions, EvalAssertionResult{
+			Type:   a.typ,
+			Value:  a.value,
+			Passed: passed,
 		})
-		caseUsage.PromptTokens += execUsage.PromptTokens
-		caseUsage.CompletionTokens += execUsage.CompletionTokens
-		caseUsage.TotalTokens += execUsage.TotalTokens
-		if err != nil {
-			cr.Error = err.Error()
-			finish(cr)
-			continue
+		if !passed {
+			allAssertionsPass = false
 		}
-		cr.Output = output
+	}
+	judgePassed := true
+	if c.hasExpected {
+		judge, judgeUsage, judgeErr := callEvalJudge(opts, judgeModel, c.prompt, c.expectedOutput, output)
+		usage.PromptTokens += judgeUsage.PromptTokens
+		usage.CompletionTokens += judgeUsage.CompletionTokens
+		usage.TotalTokens += judgeUsage.TotalTokens
+		if judgeErr != nil {
+			run.Error = judgeErr.Error()
+			run.DurationMS = time.Since(start).Milliseconds()
+			run.Usage = EvalUsage(usage)
+			return run
+		}
+		run.Judge = judge
+		judgePassed = judge.Passed
+	}
+	run.Passed = allAssertionsPass && judgePassed
+	run.DurationMS = time.Since(start).Milliseconds()
+	run.Usage = EvalUsage(usage)
+	return run
+}
 
-		allAssertionsPass := true
-		for _, a := range c.assertions {
-			passed := evalAssertionPass(a, output)
-			cr.Assertions = append(cr.Assertions, EvalAssertionResult{
+func aggregateEvalSide(runs []EvalRunResult, threshold float64) EvalSideResult {
+	side := EvalSideResult{
+		Assertions: make([]EvalAssertionResult, 0),
+		Runs:       make([]EvalRunResult, 0, len(runs)),
+	}
+	side.Runs = append(side.Runs, runs...)
+	passed := 0
+	for _, run := range runs {
+		side.DurationMS += run.DurationMS
+		addEvalUsage(&side.Usage, run.Usage)
+		if run.Error != "" && side.Error == "" {
+			side.Error = run.Error
+		}
+		if run.Passed {
+			passed++
+		}
+	}
+	if len(runs) > 0 {
+		side.PassRate = float64(passed) / float64(len(runs))
+		last := runs[len(runs)-1]
+		side.Output = last.Output
+		if last.Assertions != nil {
+			side.Assertions = last.Assertions
+		}
+		side.Judge = last.Judge
+	}
+	side.Passed = len(runs) > 0 && side.Error == "" && side.PassRate >= threshold
+	return side
+}
+
+func emptyEvalSide() EvalSideResult {
+	return EvalSideResult{
+		Assertions: make([]EvalAssertionResult, 0),
+		Runs:       make([]EvalRunResult, 0),
+	}
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func addEvalUsage(dst *EvalUsage, src EvalUsage) {
+	dst.PromptTokens += src.PromptTokens
+	dst.CompletionTokens += src.CompletionTokens
+	dst.TotalTokens += src.TotalTokens
+}
+
+func accumulateEvalSideSummary(dst *EvalSideSummary, runs []EvalRunResult) {
+	for _, run := range runs {
+		dst.Runs++
+		if run.Error != "" {
+			dst.ErrorRuns++
+		} else if run.Passed {
+			dst.PassedRuns++
+		} else {
+			dst.FailedRuns++
+		}
+		dst.DurationMS += run.DurationMS
+		addEvalUsage(&dst.Usage, run.Usage)
+	}
+	if dst.Runs > 0 {
+		dst.PassRate = float64(dst.PassedRuns) / float64(dst.Runs)
+	}
+}
+
+func computeEvalSummary(cases []EvalCaseResult, paired bool) EvalSummary {
+	var summary EvalSummary
+	var withSide, withoutSide EvalSideSummary
+	regressions, gains := 0, 0
+	for _, c := range cases {
+		summary.TotalCases++
+		if c.Error != "" {
+			summary.ErrorCases++
+		} else if c.Passed {
+			summary.PassedCases++
+		} else {
+			summary.FailedCases++
+		}
+		accumulateEvalSideSummary(&withSide, c.Runs)
+		if paired && c.Paired != nil {
+			accumulateEvalSideSummary(&withoutSide, c.Paired.WithoutSkill.Runs)
+			if c.Paired.Regression {
+				regressions++
+			}
+			if c.Paired.Gain {
+				gains++
+			}
+		}
+	}
+	summary.TotalRuns = withSide.Runs + withoutSide.Runs
+	summary.PassedRuns = withSide.PassedRuns + withoutSide.PassedRuns
+	summary.FailedRuns = withSide.FailedRuns + withoutSide.FailedRuns
+	summary.ErrorRuns = withSide.ErrorRuns + withoutSide.ErrorRuns
+	if summary.TotalRuns > 0 {
+		summary.PassRate = float64(summary.PassedRuns) / float64(summary.TotalRuns)
+	}
+	summary.DurationMS = withSide.DurationMS + withoutSide.DurationMS
+	summary.Usage = withSide.Usage
+	addEvalUsage(&summary.Usage, withoutSide.Usage)
+	if paired {
+		summary.Paired = &EvalPairedSummary{
+			WithSkill:    withSide,
+			WithoutSkill: withoutSide,
+			Delta:        withSide.PassRate - withoutSide.PassRate,
+			Regressions:  regressions,
+			Gains:        gains,
+		}
+	}
+	return summary
+}
+
+func computeEvalAssertionHygiene(cases []evalCase, results []EvalCaseResult) []EvalAssertionHygiene {
+	out := make([]EvalAssertionHygiene, 0)
+	for i, c := range cases {
+		if i >= len(results) {
+			break
+		}
+		cr := results[i]
+		runs := make([]EvalRunResult, 0, len(cr.Runs))
+		runs = append(runs, cr.Runs...)
+		if cr.Paired != nil {
+			runs = append(runs, cr.Paired.WithoutSkill.Runs...)
+		}
+		for j, a := range c.assertions {
+			h := EvalAssertionHygiene{
+				CaseID: c.id,
+				Index:  j,
 				Type:   a.typ,
 				Value:  a.value,
-				Passed: passed,
-			})
-			if !passed {
-				allAssertionsPass = false
 			}
-		}
-
-		judgePassed := true
-		if c.hasExpected {
-			judge, judgeUsage, judgeErr := callEvalJudge(opts, judgeModel, c.prompt, c.expectedOutput, output)
-			caseUsage.PromptTokens += judgeUsage.PromptTokens
-			caseUsage.CompletionTokens += judgeUsage.CompletionTokens
-			caseUsage.TotalTokens += judgeUsage.TotalTokens
-			if judgeErr != nil {
-				cr.Error = judgeErr.Error()
-				finish(cr)
-				continue
+			for _, run := range runs {
+				if j < len(run.Assertions) {
+					if run.Assertions[j].Passed {
+						h.Passed++
+					} else {
+						h.Failed++
+					}
+				} else {
+					h.Errors++
+				}
 			}
-			cr.Judge = judge
-			judgePassed = judge.Passed
+			switch {
+			case h.Passed == 0 && h.Failed == 0:
+				h.Status = "unverifiable"
+			case h.Passed > 0 && h.Failed == 0 && h.Errors == 0:
+				h.Status = "always_pass"
+			case h.Failed > 0 && h.Passed == 0 && h.Errors == 0:
+				h.Status = "always_fail"
+			default:
+				h.Status = "mixed"
+			}
+			out = append(out, h)
 		}
-		cr.Passed = allAssertionsPass && judgePassed
-		finish(cr)
 	}
-	return res
+	return out
 }
 
 func parseEvalManifest(data []byte) ([]evalCase, error) {

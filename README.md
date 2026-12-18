@@ -10,8 +10,8 @@ objective recommendations are reported as **warnings** and never fail validation
 it never changes `validate` output or exit codes. `skillcheck audit` adds corpus-level
 checks across multiple explicit skill directories. `skillcheck review` adds an opt-in
 LLM-assisted rubric review using an OpenAI-compatible HTTP endpoint. `skillcheck eval`
-runs single-run LLM behavioral eval cases with deterministic assertions and an optional
-LLM judge.
+runs LLM behavioral eval cases with deterministic assertions, an optional LLM judge,
+repeat trials, paired with/without-skill comparison, and assertion hygiene reporting.
 
 ## Tooling (mise)
 
@@ -61,6 +61,8 @@ skillcheck review --json --base-url http://localhost:11434/v1 --model llama3 ./m
 skillcheck eval --base-url http://localhost:11434/v1 --model llama3 ./my-skill
 skillcheck eval --evals ./custom-evals.json --judge-model judge-model --base-url https://api.example.com/v1 --model exec-model ./my-skill
 skillcheck eval --json --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+skillcheck eval --runs 3 --pass-threshold 0.67 --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+skillcheck eval --paired --json --base-url http://localhost:11434/v1 --model llama3 ./my-skill
 skillcheck --help
 skillcheck validate --help
 skillcheck lint --help
@@ -91,6 +93,9 @@ and `eval` require exactly one skill directory and only call the network when co
 | `--judge-model` | Eval only: judge model name (env `SKILLCHECK_LLM_JUDGE_MODEL`, defaults to `--model`). |
 | `--api-key-file` | Review/eval: file containing the provider API key (env fallback `SKILLCHECK_LLM_API_KEY`; secrets are not accepted as flags). |
 | `--timeout` | Review/eval: provider request timeout (default `60s`). |
+| `--runs` | Eval only: number of runs per case (default `1`, must be >= 1). |
+| `--pass-threshold` | Eval only: case pass-rate threshold (default `1.0`, `0 < T <= 1`). |
+| `--paired` | Eval only: run each case with the skill and without the skill bundle. |
 | `--no-cache` | Review only: disable the review response cache. |
 | `-h`, `--help` | Show help. Works on the root command and subcommands, and ignores other arguments. |
 | `--version` | Print `skillcheck 0.1.0` and exit `0` (root flag). |
@@ -100,8 +105,9 @@ to the subcommand and positional arguments. `--strict` and positional arguments 
 order-independent after the `lint`, `audit`, or `review` subcommand. Review local flags
 (`--strict`, `--base-url`, `--model`, `--api-key-file`, `--timeout`, `--no-cache`) and
 the path are order-independent after `review`. Eval local flags (`--evals`,
-`--base-url`, `--model`, `--judge-model`, `--api-key-file`, `--timeout`) and the path
-are order-independent after `eval`. `--` terminates flag parsing.
+`--base-url`, `--model`, `--judge-model`, `--api-key-file`, `--timeout`, `--runs`,
+`--pass-threshold`, `--paired`) and the path are order-independent after `eval`. `--`
+terminates flag parsing.
 
 Color is enabled only when all of the following hold: `--no-color` is absent,
 `NO_COLOR` is unset/empty, `FORCE_COLOR` is unset/empty/`0` **or** stdout is a TTY
@@ -150,8 +156,8 @@ with `TERM != dumb`. JSON output is never colored. Help/version output is never 
 | Code | Meaning |
 |------|---------|
 | `0` | Eval ran and every case passed. |
-| `1` | Eval ran with no case errors and at least one case failed an assertion or judge. |
-| `2` | Usage/configuration error (missing/extra paths, unknown flag, missing base URL/model, invalid timeout). |
+| `1` | Eval ran with no case errors and at least one case failed its threshold or (with `--paired`) regressed. |
+| `2` | Usage/configuration error (missing/extra paths, unknown flag, missing base URL/model, invalid timeout, invalid `--runs` or `--pass-threshold`). |
 | `3` | Prerequisite/input/provider/judge error (missing skill or manifest, invalid manifest, unreadable API key file, or any case error), taking precedence over exit `1`. |
 
 Help and version requests exit `0`. `skillcheck` with no arguments prints concise help
@@ -659,6 +665,23 @@ must be a valid UTF-8 JSON object:
 - A case passes only when all assertions pass and (when run) the judge passes. Provider,
   input-file, and judge errors are recorded on the case; remaining cases continue and
   exit `3` takes precedence over case failures (`1`). There is no cache.
+- Repeat trials: `--runs N` executes each case N times sequentially. Per-run results
+  include `passed`, `output`, `assertions`, `judge`, `error`, `duration_ms`, and `usage`.
+  A case's `pass_rate` is passed runs divided by N and passes when no error occurred and
+  `pass_rate >= --pass-threshold` (default `1.0`, so every run must pass). Case aggregate
+  `output`/`assertions`/`judge` come from the last run; `error` is the first run error;
+  `duration_ms`/`usage` are summed across runs.
+- Paired mode: `--paired` runs each case with the skill bundle and without it per run.
+  Without-skill runs use the same user message/input/assertions/judge with system prompt
+  `You are an AI agent completing a task. Answer the user's request. Return only the final answer.`
+  and no bundle. Paired results include `without_skill`, `delta` (with pass rate minus
+  without pass rate), `gain` (with passes, without fails), and `regression` (without
+  passes, with fails). A paired case passes when the with-skill side passes and does not
+  regress; any side/run error exits `3`.
+- Extended output (`--runs > 1` or `--paired`) adds per-case `pass_rate`, `runs`, and
+  (when paired) `paired`; top-level `summary` and `assertion_hygiene`. Assertion hygiene
+  reports each assertion's `passed`/`failed`/`errors` counts across all runs and paired
+  sides with status `always_pass`, `always_fail`, `mixed`, or `unverifiable`.
 
 ### Eval human output
 
@@ -681,6 +704,15 @@ eval: 1/3 cases passed
   and `judge failed: <reason>` with `; `.
 - `-q`/`--quiet` suppresses human stdout; color applies only to human labels (`ok`, `pass`
   green; `fail`, `error` red) under the same rules as other commands.
+- Default single-run human output is unchanged. Extended human output (`--runs > 1` or
+  `--paired`) adds run markers and, when the manifest has assertions, one hygiene line:
+  ```text
+  eval: 0/1 cases passed
+    fail paired (with 0/1, without 1/1, regression): assertion contains failed: ok
+  assertion hygiene: 0 always_pass, 0 always_fail, 1 mixed, 0 unverifiable
+  ```
+  Non-paired extended lines use `(passed/total runs)`; paired lines use
+  `(with w/N, without wo/N[, regression])`.
 
 ### Eval JSON output (`--json`)
 
@@ -726,13 +758,45 @@ judge calls (zeros when the provider omits usage). Pre-case exit-3 errors print
 `{"results":[]}` with `--json`; exit-2 usage/config errors print nothing to stdout. JSON
 is never colored and is unaffected by `-q`.
 
+Default single-run JSON keeps exactly this case shape. Extended modes (`--runs > 1` or
+`--paired`) add:
+
+- per case: `pass_rate`, `runs` (each with `passed`, `output`, `assertions`, `judge`,
+  `error`, `duration_ms`, `usage`), and when paired:
+  ```json
+  "paired": {
+    "without_skill": {
+      "passed": false,
+      "pass_rate": 0.0,
+      "output": "the model response",
+      "assertions": [{"type": "contains", "value": "foo", "passed": false}],
+      "judge": null,
+      "error": "",
+      "duration_ms": 100,
+      "usage": {"prompt_tokens": 80, "completion_tokens": 10, "total_tokens": 90},
+      "runs": []
+    },
+    "delta": 1.0,
+    "regression": false,
+    "gain": true
+  }
+  ```
+- top-level `summary`:
+  `total_cases`, `passed_cases`, `failed_cases`, `error_cases`, `total_runs`,
+  `passed_runs`, `failed_runs`, `error_runs`, `pass_rate`, `duration_ms`, `usage`; paired
+  summary adds `paired` with `with_skill`/`without_skill` side summaries (`runs`,
+  `passed_runs`, `failed_runs`, `error_runs`, `pass_rate`, `duration_ms`, `usage`),
+  `delta`, `regressions`, and `gains`.
+- top-level `assertion_hygiene` (array, `[]` when no assertions), each entry:
+  `case_id`, `index`, `type`, `value`, `passed`, `failed`, `errors`, `status`
+  (`always_pass`, `always_fail`, `mixed`, or `unverifiable`).
+
 ## Non-goals
 
 - Judging skill effectiveness or subjective description quality beyond the spec,
   heuristic lint checks, lexical corpus checks, the review rubric, and the configured
   eval cases.
-- Paired with/without-skill eval runs, repeated trials, eval caching, tool-using agent
-  execution, or verification-script execution.
+- Eval caching, tool-using agent execution, or verification-script execution.
 - Other LLM/embedding features, auto-fixing skills, remote registries, web docs.
 - License linting/validation (only `license-type` validation exists).
 - Recursive skill discovery, stdin validation, or direct `SKILL.md` file arguments.

@@ -280,9 +280,11 @@ func newEvalCmd(opts *Options) *cobra.Command {
 		Long: `Run single-run LLM behavioral eval cases on one Agent Skills directory.
 
 Cases are read from evals/evals.json inside the skill directory by default,
-or from --evals. Each case is sent once to an OpenAI-compatible chat
-completions endpoint with the skill bundle, then graded with deterministic
-assertions and an optional LLM judge when expected_output is present.
+or from --evals. Each case is sent to an OpenAI-compatible chat completions
+endpoint with the skill bundle, then graded with deterministic assertions and
+an optional LLM judge when expected_output is present. Use --runs and
+--pass-threshold for repeat trials, or --paired to compare with and without
+the skill bundle.
 
 Environment fallbacks:
   SKILLCHECK_LLM_BASE_URL       provider base URL
@@ -299,7 +301,8 @@ Exit codes:
 Documentation and issues: ` + docsURL,
 		Example: `  skillcheck eval --base-url http://localhost:11434/v1 --model llama3 ./my-skill
   skillcheck eval --evals ./custom-evals.json --judge-model judge-model --base-url https://api.example.com/v1 --model exec-model ./my-skill
-  skillcheck eval --json --base-url http://localhost:11434/v1 --model llama3 ./my-skill`,
+  skillcheck eval --runs 3 --pass-threshold 0.67 --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+  skillcheck eval --paired --json --base-url http://localhost:11434/v1 --model llama3 ./my-skill`,
 		SilenceErrors: true,
 		SilenceUsage:  true,
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -318,7 +321,10 @@ Documentation and issues: ` + docsURL,
 			judgeModel, _ := cmd.Flags().GetString("judge-model")
 			apiKeyFile, _ := cmd.Flags().GetString("api-key-file")
 			timeout, _ := cmd.Flags().GetDuration("timeout")
-			return runEval(args[0], opts, jsonOut, quiet, noColor, evalsPath, baseURL, model, judgeModel, apiKeyFile, timeout)
+			runs, _ := cmd.Flags().GetInt("runs")
+			passThreshold, _ := cmd.Flags().GetFloat64("pass-threshold")
+			paired, _ := cmd.Flags().GetBool("paired")
+			return runEval(args[0], opts, jsonOut, quiet, noColor, evalsPath, baseURL, model, judgeModel, apiKeyFile, timeout, runs, passThreshold, paired)
 		},
 	}
 	cmd.Flags().String("evals", "", "Path to eval manifest JSON (default <path>/evals/evals.json)")
@@ -327,10 +333,13 @@ Documentation and issues: ` + docsURL,
 	cmd.Flags().String("judge-model", "", "Judge model name (defaults to execution model)")
 	cmd.Flags().String("api-key-file", "", "File containing the provider API key")
 	cmd.Flags().Duration("timeout", 60*time.Second, "Provider request timeout")
+	cmd.Flags().Int("runs", 1, "Number of runs per eval case")
+	cmd.Flags().Float64("pass-threshold", 1.0, "Case pass rate threshold (0 < T <= 1)")
+	cmd.Flags().Bool("paired", false, "Run each case with and without the skill bundle")
 	return cmd
 }
 
-func runEval(pathArg string, opts *Options, jsonOut, quiet, noColor bool, evalsPath, baseURL, model, judgeModel, apiKeyFile string, timeout time.Duration) error {
+func runEval(pathArg string, opts *Options, jsonOut, quiet, noColor bool, evalsPath, baseURL, model, judgeModel, apiKeyFile string, timeout time.Duration, runs int, passThreshold float64, paired bool) error {
 	if baseURL == "" {
 		baseURL = opts.Getenv("SKILLCHECK_LLM_BASE_URL")
 	}
@@ -345,6 +354,16 @@ func runEval(pathArg string, opts *Options, jsonOut, quiet, noColor bool, evalsP
 		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck eval --help' for more information.")
 		return &exitError{code: 2}
 	}
+	if runs < 1 {
+		_, _ = fmt.Fprintln(opts.Stderr, "error: --runs must be at least 1")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck eval --help' for more information.")
+		return &exitError{code: 2}
+	}
+	if !(passThreshold > 0 && passThreshold <= 1) {
+		_, _ = fmt.Fprintln(opts.Stderr, "error: --pass-threshold must be greater than 0 and at most 1")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck eval --help' for more information.")
+		return &exitError{code: 2}
+	}
 
 	apiKey := opts.Getenv("SKILLCHECK_LLM_API_KEY")
 	if apiKeyFile != "" {
@@ -352,7 +371,7 @@ func runEval(pathArg string, opts *Options, jsonOut, quiet, noColor bool, evalsP
 		if err != nil {
 			_, _ = fmt.Fprintf(opts.Stderr, "error: cannot read API key file %s: %v\n", apiKeyFile, err)
 			if jsonOut {
-				writeEvalJSON(opts.Stdout, nil)
+				writeEvalJSON(opts.Stdout, nil, runs > 1 || paired)
 			}
 			return &exitError{code: 3}
 		}
@@ -374,25 +393,29 @@ func runEval(pathArg string, opts *Options, jsonOut, quiet, noColor bool, evalsP
 	}
 
 	res := skill.Eval(pathArg, skill.EvalOptions{
-		BaseURL:    baseURL,
-		Model:      model,
-		JudgeModel: judgeModel,
-		APIKey:     apiKey,
-		Timeout:    timeout,
-		EvalsPath:  evalsPath,
+		BaseURL:       baseURL,
+		Model:         model,
+		JudgeModel:    judgeModel,
+		APIKey:        apiKey,
+		Timeout:       timeout,
+		EvalsPath:     evalsPath,
+		Runs:          runs,
+		PassThreshold: passThreshold,
+		Paired:        paired,
 	})
+	extended := runs > 1 || paired
 	if res.Error != "" {
 		_, _ = fmt.Fprintf(opts.Stderr, "error: %s\n", res.Error)
 		if jsonOut {
-			writeEvalJSON(opts.Stdout, nil)
+			writeEvalJSON(opts.Stdout, nil, extended)
 		}
 		return &exitError{code: 3}
 	}
 
 	if jsonOut {
-		writeEvalJSON(opts.Stdout, []skill.EvalResult{res})
+		writeEvalJSON(opts.Stdout, []skill.EvalResult{res}, extended)
 	} else if !quiet {
-		writeEvalHuman(opts.Stdout, res, colorEnabled(opts, noColor))
+		writeEvalHuman(opts.Stdout, res, colorEnabled(opts, noColor), extended)
 	}
 
 	hasCaseError := false
@@ -734,8 +757,7 @@ type evalJSONUsage struct {
 	TotalTokens      int `json:"total_tokens"`
 }
 
-type evalJSONCase struct {
-	ID         string              `json:"id"`
+type evalJSONRun struct {
 	Passed     bool                `json:"passed"`
 	Output     string              `json:"output"`
 	Assertions []evalJSONAssertion `json:"assertions"`
@@ -745,16 +767,186 @@ type evalJSONCase struct {
 	Usage      evalJSONUsage       `json:"usage"`
 }
 
+type evalJSONSide struct {
+	Passed     bool                `json:"passed"`
+	PassRate   float64             `json:"pass_rate"`
+	Output     string              `json:"output"`
+	Assertions []evalJSONAssertion `json:"assertions"`
+	Judge      *evalJSONJudge      `json:"judge"`
+	Error      string              `json:"error"`
+	DurationMS int64               `json:"duration_ms"`
+	Usage      evalJSONUsage       `json:"usage"`
+	Runs       []evalJSONRun       `json:"runs"`
+}
+
+type evalJSONPaired struct {
+	WithoutSkill evalJSONSide `json:"without_skill"`
+	Delta        float64      `json:"delta"`
+	Regression   bool         `json:"regression"`
+	Gain         bool         `json:"gain"`
+}
+
+type evalJSONCase struct {
+	ID         string              `json:"id"`
+	Passed     bool                `json:"passed"`
+	Output     string              `json:"output"`
+	Assertions []evalJSONAssertion `json:"assertions"`
+	Judge      *evalJSONJudge      `json:"judge"`
+	Error      string              `json:"error"`
+	DurationMS int64               `json:"duration_ms"`
+	Usage      evalJSONUsage       `json:"usage"`
+	PassRate   *float64            `json:"pass_rate,omitempty"`
+	Runs       *[]evalJSONRun      `json:"runs,omitempty"`
+	Paired     *evalJSONPaired     `json:"paired,omitempty"`
+}
+
+type evalJSONSideSummary struct {
+	Runs       int           `json:"runs"`
+	PassedRuns int           `json:"passed_runs"`
+	FailedRuns int           `json:"failed_runs"`
+	ErrorRuns  int           `json:"error_runs"`
+	PassRate   float64       `json:"pass_rate"`
+	DurationMS int64         `json:"duration_ms"`
+	Usage      evalJSONUsage `json:"usage"`
+}
+
+type evalJSONPairedSummary struct {
+	WithSkill    evalJSONSideSummary `json:"with_skill"`
+	WithoutSkill evalJSONSideSummary `json:"without_skill"`
+	Delta        float64             `json:"delta"`
+	Regressions  int                 `json:"regressions"`
+	Gains        int                 `json:"gains"`
+}
+
+type evalJSONSummary struct {
+	TotalCases  int                    `json:"total_cases"`
+	PassedCases int                    `json:"passed_cases"`
+	FailedCases int                    `json:"failed_cases"`
+	ErrorCases  int                    `json:"error_cases"`
+	TotalRuns   int                    `json:"total_runs"`
+	PassedRuns  int                    `json:"passed_runs"`
+	FailedRuns  int                    `json:"failed_runs"`
+	ErrorRuns   int                    `json:"error_runs"`
+	PassRate    float64                `json:"pass_rate"`
+	DurationMS  int64                  `json:"duration_ms"`
+	Usage       evalJSONUsage          `json:"usage"`
+	Paired      *evalJSONPairedSummary `json:"paired,omitempty"`
+}
+
+type evalJSONHygiene struct {
+	CaseID string `json:"case_id"`
+	Index  int    `json:"index"`
+	Type   string `json:"type"`
+	Value  string `json:"value"`
+	Passed int    `json:"passed"`
+	Failed int    `json:"failed"`
+	Errors int    `json:"errors"`
+	Status string `json:"status"`
+}
+
 type evalJSONResult struct {
 	Path  string         `json:"path"`
 	Cases []evalJSONCase `json:"cases"`
 }
 
 type evalJSONDocument struct {
-	Results []evalJSONResult `json:"results"`
+	Results          []evalJSONResult   `json:"results"`
+	Summary          *evalJSONSummary   `json:"summary,omitempty"`
+	AssertionHygiene *[]evalJSONHygiene `json:"assertion_hygiene,omitempty"`
 }
 
-func writeEvalJSON(w io.Writer, results []skill.EvalResult) {
+func toEvalJSONUsage(usage skill.EvalUsage) evalJSONUsage {
+	return evalJSONUsage{
+		PromptTokens:     usage.PromptTokens,
+		CompletionTokens: usage.CompletionTokens,
+		TotalTokens:      usage.TotalTokens,
+	}
+}
+
+func toEvalJSONAssertions(assertions []skill.EvalAssertionResult) []evalJSONAssertion {
+	out := make([]evalJSONAssertion, 0, len(assertions))
+	for _, a := range assertions {
+		out = append(out, evalJSONAssertion{Type: a.Type, Value: a.Value, Passed: a.Passed})
+	}
+	return out
+}
+
+func toEvalJSONJudge(judge *skill.EvalJudgeResult) *evalJSONJudge {
+	if judge == nil {
+		return nil
+	}
+	return &evalJSONJudge{Passed: judge.Passed, Reason: judge.Reason, Evidence: judge.Evidence}
+}
+
+func toEvalJSONRuns(runs []skill.EvalRunResult) []evalJSONRun {
+	out := make([]evalJSONRun, 0, len(runs))
+	for _, run := range runs {
+		out = append(out, evalJSONRun{
+			Passed:     run.Passed,
+			Output:     run.Output,
+			Assertions: toEvalJSONAssertions(run.Assertions),
+			Judge:      toEvalJSONJudge(run.Judge),
+			Error:      run.Error,
+			DurationMS: run.DurationMS,
+			Usage:      toEvalJSONUsage(run.Usage),
+		})
+	}
+	return out
+}
+
+func toEvalJSONSide(side skill.EvalSideResult) evalJSONSide {
+	return evalJSONSide{
+		Passed:     side.Passed,
+		PassRate:   side.PassRate,
+		Output:     side.Output,
+		Assertions: toEvalJSONAssertions(side.Assertions),
+		Judge:      toEvalJSONJudge(side.Judge),
+		Error:      side.Error,
+		DurationMS: side.DurationMS,
+		Usage:      toEvalJSONUsage(side.Usage),
+		Runs:       toEvalJSONRuns(side.Runs),
+	}
+}
+
+func toEvalJSONSideSummary(summary skill.EvalSideSummary) evalJSONSideSummary {
+	return evalJSONSideSummary{
+		Runs:       summary.Runs,
+		PassedRuns: summary.PassedRuns,
+		FailedRuns: summary.FailedRuns,
+		ErrorRuns:  summary.ErrorRuns,
+		PassRate:   summary.PassRate,
+		DurationMS: summary.DurationMS,
+		Usage:      toEvalJSONUsage(summary.Usage),
+	}
+}
+
+func toEvalJSONSummary(summary skill.EvalSummary) evalJSONSummary {
+	out := evalJSONSummary{
+		TotalCases:  summary.TotalCases,
+		PassedCases: summary.PassedCases,
+		FailedCases: summary.FailedCases,
+		ErrorCases:  summary.ErrorCases,
+		TotalRuns:   summary.TotalRuns,
+		PassedRuns:  summary.PassedRuns,
+		FailedRuns:  summary.FailedRuns,
+		ErrorRuns:   summary.ErrorRuns,
+		PassRate:    summary.PassRate,
+		DurationMS:  summary.DurationMS,
+		Usage:       toEvalJSONUsage(summary.Usage),
+	}
+	if summary.Paired != nil {
+		out.Paired = &evalJSONPairedSummary{
+			WithSkill:    toEvalJSONSideSummary(summary.Paired.WithSkill),
+			WithoutSkill: toEvalJSONSideSummary(summary.Paired.WithoutSkill),
+			Delta:        summary.Paired.Delta,
+			Regressions:  summary.Paired.Regressions,
+			Gains:        summary.Paired.Gains,
+		}
+	}
+	return out
+}
+
+func writeEvalJSON(w io.Writer, results []skill.EvalResult, extended bool) {
 	doc := evalJSONDocument{Results: make([]evalJSONResult, 0, len(results))}
 	for _, res := range results {
 		jr := evalJSONResult{
@@ -766,32 +958,47 @@ func writeEvalJSON(w io.Writer, results []skill.EvalResult) {
 				ID:         c.ID,
 				Passed:     c.Passed,
 				Output:     c.Output,
-				Assertions: make([]evalJSONAssertion, 0, len(c.Assertions)),
+				Assertions: toEvalJSONAssertions(c.Assertions),
+				Judge:      toEvalJSONJudge(c.Judge),
 				Error:      c.Error,
 				DurationMS: c.DurationMS,
-				Usage: evalJSONUsage{
-					PromptTokens:     c.Usage.PromptTokens,
-					CompletionTokens: c.Usage.CompletionTokens,
-					TotalTokens:      c.Usage.TotalTokens,
-				},
+				Usage:      toEvalJSONUsage(c.Usage),
 			}
-			for _, a := range c.Assertions {
-				jc.Assertions = append(jc.Assertions, evalJSONAssertion{
-					Type:   a.Type,
-					Value:  a.Value,
-					Passed: a.Passed,
-				})
-			}
-			if c.Judge != nil {
-				jc.Judge = &evalJSONJudge{
-					Passed:   c.Judge.Passed,
-					Reason:   c.Judge.Reason,
-					Evidence: c.Judge.Evidence,
+			if extended {
+				passRate := c.PassRate
+				jc.PassRate = &passRate
+				runs := toEvalJSONRuns(c.Runs)
+				jc.Runs = &runs
+				if c.Paired != nil {
+					jc.Paired = &evalJSONPaired{
+						WithoutSkill: toEvalJSONSide(c.Paired.WithoutSkill),
+						Delta:        c.Paired.Delta,
+						Regression:   c.Paired.Regression,
+						Gain:         c.Paired.Gain,
+					}
 				}
 			}
 			jr.Cases = append(jr.Cases, jc)
 		}
 		doc.Results = append(doc.Results, jr)
+	}
+	if extended && len(results) > 0 {
+		summary := toEvalJSONSummary(results[0].Summary)
+		doc.Summary = &summary
+		hygiene := make([]evalJSONHygiene, 0, len(results[0].AssertionHygiene))
+		for _, h := range results[0].AssertionHygiene {
+			hygiene = append(hygiene, evalJSONHygiene{
+				CaseID: h.CaseID,
+				Index:  h.Index,
+				Type:   h.Type,
+				Value:  h.Value,
+				Passed: h.Passed,
+				Failed: h.Failed,
+				Errors: h.Errors,
+				Status: h.Status,
+			})
+		}
+		doc.AssertionHygiene = &hygiene
 	}
 	data, err := json.Marshal(doc)
 	if err != nil {
@@ -800,7 +1007,7 @@ func writeEvalJSON(w io.Writer, results []skill.EvalResult) {
 	_, _ = fmt.Fprintln(w, string(data))
 }
 
-func writeEvalHuman(w io.Writer, res skill.EvalResult, color bool) {
+func writeEvalHuman(w io.Writer, res skill.EvalResult, color, extended bool) {
 	passed := 0
 	for _, c := range res.Cases {
 		if c.Passed && c.Error == "" {
@@ -830,26 +1037,90 @@ func writeEvalHuman(w io.Writer, res skill.EvalResult, color bool) {
 			if color {
 				label = "\x1b[32m" + label + "\x1b[0m"
 			}
-			_, _ = fmt.Fprintf(w, "  %s %s\n", label, c.ID)
+			if !extended {
+				_, _ = fmt.Fprintf(w, "  %s %s\n", label, c.ID)
+			} else if c.Paired != nil {
+				_, _ = fmt.Fprintf(w, "  %s %s (with %d/%d, without %d/%d)\n",
+					label, c.ID,
+					countPassedRuns(c.Runs), len(c.Runs),
+					countPassedRuns(c.Paired.WithoutSkill.Runs), len(c.Paired.WithoutSkill.Runs))
+			} else {
+				_, _ = fmt.Fprintf(w, "  %s %s (%d/%d runs)\n", label, c.ID, countPassedRuns(c.Runs), len(c.Runs))
+			}
 			continue
 		}
 		label := "fail"
 		if color {
 			label = "\x1b[31m" + label + "\x1b[0m"
 		}
-		_, _ = fmt.Fprintf(w, "  %s %s: %s\n", label, c.ID, evalFailureReason(c))
+		if !extended {
+			_, _ = fmt.Fprintf(w, "  %s %s: %s\n", label, c.ID, evalFailureReason(c))
+			continue
+		}
+		reason := firstFailingRunReason(c.Runs)
+		if c.Paired != nil {
+			if reason == "" {
+				reason = firstFailingRunReason(c.Paired.WithoutSkill.Runs)
+			}
+			marker := ""
+			if c.Paired.Regression {
+				marker = ", regression"
+			}
+			_, _ = fmt.Fprintf(w, "  %s %s (with %d/%d, without %d/%d%s): %s\n",
+				label, c.ID,
+				countPassedRuns(c.Runs), len(c.Runs),
+				countPassedRuns(c.Paired.WithoutSkill.Runs), len(c.Paired.WithoutSkill.Runs),
+				marker, reason)
+		} else {
+			_, _ = fmt.Fprintf(w, "  %s %s (%d/%d runs): %s\n", label, c.ID, countPassedRuns(c.Runs), len(c.Runs), reason)
+		}
+	}
+	if extended && len(res.AssertionHygiene) > 0 {
+		counts := map[string]int{}
+		for _, h := range res.AssertionHygiene {
+			counts[h.Status]++
+		}
+		_, _ = fmt.Fprintf(w, "assertion hygiene: %d always_pass, %d always_fail, %d mixed, %d unverifiable\n",
+			counts["always_pass"], counts["always_fail"], counts["mixed"], counts["unverifiable"])
 	}
 }
 
+func countPassedRuns(runs []skill.EvalRunResult) int {
+	passed := 0
+	for _, run := range runs {
+		if run.Passed && run.Error == "" {
+			passed++
+		}
+	}
+	return passed
+}
+
+func firstFailingRunReason(runs []skill.EvalRunResult) string {
+	for _, run := range runs {
+		if run.Error == "" && !run.Passed {
+			return evalRunFailureReason(run)
+		}
+	}
+	return ""
+}
+
 func evalFailureReason(c skill.EvalCaseResult) string {
-	parts := make([]string, 0, len(c.Assertions)+1)
-	for _, a := range c.Assertions {
+	return evalFailureReasonFrom(c.Assertions, c.Judge)
+}
+
+func evalRunFailureReason(run skill.EvalRunResult) string {
+	return evalFailureReasonFrom(run.Assertions, run.Judge)
+}
+
+func evalFailureReasonFrom(assertions []skill.EvalAssertionResult, judge *skill.EvalJudgeResult) string {
+	parts := make([]string, 0, len(assertions)+1)
+	for _, a := range assertions {
 		if !a.Passed {
 			parts = append(parts, fmt.Sprintf("assertion %s failed: %s", a.Type, a.Value))
 		}
 	}
-	if c.Judge != nil && !c.Judge.Passed {
-		parts = append(parts, "judge failed: "+c.Judge.Reason)
+	if judge != nil && !judge.Passed {
+		parts = append(parts, "judge failed: "+judge.Reason)
 	}
 	return strings.Join(parts, "; ")
 }
