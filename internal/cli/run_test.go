@@ -71,7 +71,7 @@ func makeWarningOnlySkill(t *testing.T, name string) string {
 	dir := makeSkillDir(t, name)
 	var b strings.Builder
 	b.WriteString("---\nname: " + name + "\ndescription: A test skill\n---\n")
-	for i := 0; i < 496; i++ {
+	for i := 0; i < 500; i++ {
 		b.WriteString("line\n")
 	}
 	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(b.String()), 0o644); err != nil {
@@ -391,7 +391,7 @@ func TestR14_HumanOutput_ExactFormat(t *testing.T) {
 
 	invalidDir := makeSkillDir(t, "my-skill")
 	content := "---\nname: my-skill\ndescription: \"\"\n---\n"
-	for i := 0; i < 496; i++ {
+	for i := 0; i < 500; i++ {
 		content += "line\n"
 	}
 	if err := os.WriteFile(filepath.Join(invalidDir, "SKILL.md"), []byte(content), 0o644); err != nil {
@@ -405,10 +405,10 @@ func TestR14_HumanOutput_ExactFormat(t *testing.T) {
 	}
 	want := valid + ": valid\n" +
 		warnOnly + ": valid\n" +
-		"  warning: SKILL.md has 500 lines; keep it under 500 lines\n" +
+		"  warning: SKILL.md body has 500 lines; keep it under 500 lines\n" +
 		invalidDir + ": invalid\n" +
 		"  error: field description must be non-empty\n" +
-		"  warning: SKILL.md has 500 lines; keep it under 500 lines\n"
+		"  warning: SKILL.md body has 500 lines; keep it under 500 lines\n"
 	if res.stdout != want {
 		t.Fatalf("unexpected human output:\nwant:\n%q\ngot:\n%q", want, res.stdout)
 	}
@@ -685,9 +685,14 @@ func TestR17_README_CoversRequiredTopics(t *testing.T) {
 		"--json",
 		"NO_COLOR",
 		"name-too-long",
+		"allowed-tools-format",
 		"skill-md-too-many-lines",
 		"body-too-many-tokens",
 		"reference-missing",
+		"reference-chain-too-deep",
+		"reference-cycle",
+		"reference-file-too-many-lines",
+		"reference-file-too-many-tokens",
 		"Non-goals",
 		"agentskills.io",
 	} {

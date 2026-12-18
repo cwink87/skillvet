@@ -109,13 +109,13 @@ $ mise run test && mise run lint && mise run build
 
 ## Measurements
 
-- **Functional correctness:** 75/75 top-level tests pass; all acceptance criteria AC1–AC20 satisfied by tests/checks.
+- **Functional correctness:** 90/90 top-level tests pass; all acceptance criteria AC1–AC22 satisfied by tests/checks.
 - **Regressions:** 0 (greenfield; no existing tests).
 - **Hidden-test risk:** mitigated by boundary tests (64/65, 1024/1025, 500/501, 499/500 lines, 19,999/20,000 runes) and explicit assumptions in spec.
 - **Human review:** 5 user decisions/approvals (clarification rounds 1–3, spec+plan gate, Block 1 gate). Exact human review time not instrumented.
 - **Wall-clock time:** not instrumented in this environment.
 - **Token use / estimated cost:** not instrumented in this environment.
-- **Human calibration:** predicted all tests pass after implementation; actual 75/75 pass, 0 failures.
+- **Human calibration:** predicted all tests pass after implementation; actual 90/90 pass, 0 failures.
 
 ## Follow-up fix (build task output)
 
@@ -127,3 +127,64 @@ $ mise run test && mise run lint && mise run build
 
 - All R1–R17 requirements are implemented and traced to tests/commands above.
 - Known documented limitations match assumptions/non-goals: subjective recommendations not checked; bare prose paths not interpreted; no BOM stripping/NFKC/coercion; no recursive discovery/stdin/file-path args.
+
+## Follow-up 2 — additional mechanical validations
+
+**Approvals:** Updated spec (R9.2, R10.1, R10.3–R10.7, assumptions A16–A19) and Follow-up 2 plan approved by user before implementation.
+
+### TDD evidence
+
+1. **F2.1 (`allowed-tools` shape + body-only lines):** Updated `TestR9_AllowedTools_TypeAndValues` and `TestR10_Lines_499NoWarning_500Warning` first; tests failed (`empty allowed-tools must be invalid`, `did not expect skill-md-too-many-lines`). Implemented `allowed-tools-format` in `validate.go` and body-only counting in `references.go`; tests passed.
+2. **F2.2 (Markdown extraction, chains, cycles, referenced-file sizes):** Added `internal/skill/references_test.go` first; new tests failed (e.g. `expected finding with code "reference-missing", got []`, chain/size assertions). Added `goldmark` + `x/net/html`; replaced regex scanner with CommonMark AST extraction and depth-first traversal; tests passed.
+3. **F2.3 (docs):** Extended `TestR17_README_CoversRequiredTopics` with new codes first; failed (`README.md missing "allowed-tools-format"`). Updated `README.md`; test passed.
+
+### Changes
+
+- `internal/skill/validate.go` — `allowed-tools-format` error for empty/whitespace-only `allowed-tools`; whitespace tokenization via `strings.Fields`.
+- `internal/skill/references.go` — body-only `skill-md-too-many-lines`; CommonMark AST extraction for inline/reference links and images, autolinks, raw HTML `<a href>`/`<img src>`, path-like inline code, single path-like code-block lines; nested Markdown traversal; `reference-chain-too-deep`, `reference-cycle`, `reference-file-too-many-lines`, `reference-file-too-many-tokens`; dedupe by `(code, source, target)`.
+- `internal/skill/references_test.go` — new tests for reference-style links, HTML, autolinks, code blocks, inline code tokens, chains, cycles, diamonds, non-Markdown targets, nested hygiene, size boundaries, ordering.
+- `internal/skill/validate_test.go`, `internal/cli/run_test.go` — updated R9/R10 line tests and CLI warning fixtures.
+- `go.mod`, `go.sum` — added `github.com/yuin/goldmark v1.8.8`, `golang.org/x/net v0.65.0`.
+- `README.md` — updated output examples, `allowed-tools-format`, body-only line count, new warning codes, extraction and nested-reference rules.
+- `docs/spec/{behavioral-spec,clarification-log,context-map,plan,audit-log}.md` — spec/plan/audit updates.
+
+### Verification evidence
+
+```text
+$ mise exec -- go test ./...
+ok  	github.com/cwink/skillcheck/internal/cli	0.018s
+ok  	github.com/cwink/skillcheck/internal/skill	0.039s
+
+$ mise exec -- go vet ./...
+(no output, exit 0)
+
+$ mise exec -- go build ./...
+(no output, exit 0)
+
+$ mise exec -- golangci-lint run
+0 issues.
+
+$ mise run test && mise run lint && mise run build
+all pass; build wrote ./skillcheck
+```
+
+- Test count: 90 top-level `--- PASS` tests, 0 failures.
+- Smoke: valid skill with reference-style link chain emitted `reference-chain-too-deep` warning (exit 0, JSON + human); empty/whitespace-only `allowed-tools` returns `allowed-tools-format` error.
+- File inventory: modified files are exactly the declared Follow-up 2 scope (`go.mod`, `go.sum`, `internal/skill/{validate,references}.go`, tests, `README.md`, `docs/spec/*`); new `internal/skill/references_test.go` is declared. Pre-existing untracked `NOTES.md`, `.agents/`, research docs, and deleted root research file were not touched.
+
+### Follow-up 2 requirement evidence
+
+| Requirement | Tests |
+|-------------|-------|
+| R9.2 | `TestR9_AllowedTools_TypeAndValues` (empty/whitespace invalid, multi-whitespace valid) |
+| R10.1 | `TestR10_Lines_499NoWarning_500Warning` (body-only boundaries, frontmatter excluded) |
+| R10.3 | `TestR10_Reference_ReferenceStyleLink_Checked`, `TestR10_Reference_HTML_Checked`, `TestR10_Reference_Autolink_Ignored`, `TestR10_Reference_CodeBlock_SinglePathTokenChecked`, `TestR10_Reference_CodeBlock_ExistingPathTokenNoWarning`, `TestR10_Reference_InlineCode_PathLikeTokenChecked`, existing `TestR10_Reference_*` |
+| R10.4 | `TestR10_Reference_Chain_SecondHop_Warns`, `TestR10_Reference_Chain_Cycle_Warns`, `TestR10_Reference_Chain_Diamond_ParsesOnce`, `TestR10_Reference_Chain_NonMarkdownNotTraversed`, `TestR10_Reference_Chain_NestedHygiene` |
+| R10.5 | `TestR10_Reference_FileSize_LinesBoundary`, `TestR10_Reference_FileSize_TokensBoundary`, `TestR10_Reference_FileSize_OrderBeforeNestedReferences` |
+| R10.6–R10.7 | `TestR10_Reference_WarningOrder_DFS`, `TestR10_WarningOrder_Deterministic` |
+
+### Updated measurements
+
+- **Functional correctness:** 90/90 top-level tests pass; AC1–AC22 covered.
+- **Regressions:** 0 existing tests weakened; all prior tests still pass.
+- **Human calibration:** predicted all tests pass after implementation; actual 90/90 pass, 0 failures.

@@ -80,23 +80,39 @@
 ### R9 — `allowed-tools` field
 
 - R9.1 `allowed-tools` is optional. If present it must be a string; otherwise produce `allowed-tools-type`.
-- R9.2 Any string, including the empty string, is valid. No tool-syntax parsing is performed.
+- R9.2 If present as a string, it must contain at least one non-whitespace token; tokens may be separated by any whitespace (spaces, tabs, newlines), and leading/trailing/multiple whitespace is allowed. An empty or whitespace-only string produces error `allowed-tools-format`. No client-specific tool-name or tool-syntax validation is performed.
 
 ### R10 — Warnings (recommendations; never affect validity or exit code)
 
-- R10.1 **Line count:** if total `SKILL.md` line count (R2.1, A9) is ≥500, emit warning `skill-md-too-many-lines`. 499 lines produces no warning; 500 lines produces the warning.
+- R10.1 **Line count:** if the `SKILL.md` Markdown body line count (R2.6, A9) is ≥500, emit warning `skill-md-too-many-lines`. 499 body lines produces no warning; 500 body lines produces the warning. Frontmatter lines are not counted.
 - R10.2 **Estimated tokens:** let `body` be the body (R2.6) and `estimate = floor(rune_count(body) / 4)`. If `estimate >= 5000`, emit warning `body-too-many-tokens`. 19,999 body runes (estimate 4999) produces no warning; 20,000 (estimate 5000) produces the warning.
-- R10.3 **File reference hygiene:** scan the body only for:
-  - Markdown inline links/images of the form `[text](dest)` / `![alt](dest)` where `dest` is the first non-whitespace token inside the parentheses; and
-  - inline code spans `` `content` `` whose trimmed content contains `/` and no whitespace.
+- R10.3 **File reference extraction and hygiene:** parse Markdown content with a CommonMark-compatible parser and extract references in document order from:
+  - inline links/images `[text](dest)` / `![alt](dest)`;
+  - reference-style links/images (`[text][id]`, `[text][]`, shortcut `[text]`) resolved through link reference definitions;
+  - autolinks (`<https://...>`, `<mailto:...>`);
+  - inline/block raw HTML `<a href="...">` and `<img src="...">`;
+  - inline code spans whose trimmed content is a **path-like token**;
+  - fenced and indented code-block lines whose trimmed content is exactly one **path-like token**.
+  A **path-like token** is a single non-empty token with no whitespace, does not start with `-`, contains only `[A-Za-z0-9._/-]`, and either contains `/` or ends with a file extension matching `\.[A-Za-z][A-Za-z0-9]{0,7}`. Code-block lines with multiple tokens (e.g. shell commands) and code-block lines containing Markdown link syntax are not interpreted as references.
   Ignore destinations that are empty, start with `#`, or have a URI scheme (contain `://` or start with `mailto:`). For local destinations, strip any fragment beginning with `#`; do not percent-decode. Then:
   - starts with `/`, a Windows drive prefix `[A-Za-z]:`, or `file:` → warning `reference-absolute` (stop further checks for this reference);
   - cleaned path is `..` or starts with `../` → warning `reference-escapes-root` (stop further checks);
   - directory depth (path segments minus 1) > 1 → warning `reference-too-deep`;
   - target does not exist relative to the skill directory → warning `reference-missing`.
-  Identical `(code, target)` warnings are emitted once, in first-occurrence order.
-- R10.4 Bare prose paths (not in a Markdown link/image or inline code span) are not interpreted.
-- R10.5 Warnings are ordered deterministically: `skill-md-too-many-lines`, `body-too-many-tokens`, then reference warnings in first-occurrence order.
+  Identical `(code, source, target)` warnings are emitted once, in first-occurrence order, where `source` is `SKILL.md` for direct references or the referenced file's skill-root-relative path.
+- R10.4 **Nested reference chains and cycles:** starting from references in the `SKILL.md` body, traverse existing local Markdown files (`.md` or `.markdown`, case-insensitive) inside the skill root, depth-first in document order:
+  - a reference from a referenced file whose target resolves to any file in the current ancestor chain (including `SKILL.md`) emits warning `reference-cycle`; do not emit `reference-chain-too-deep` for that edge and do not traverse it further;
+  - any other local reference from a referenced file emits warning `reference-chain-too-deep` (second hop and beyond);
+  - references inside referenced files are subject to `reference-absolute`, `reference-escapes-root`, `reference-too-deep`, and `reference-missing` checks as well;
+  - non-Markdown targets are not parsed or traversed; they still count as a chain edge when referenced from a referenced file;
+  - each referenced Markdown file is parsed at most once for size warnings and nested traversal (diamond references do not duplicate size warnings); cycles are detected via the current ancestor chain;
+  - unreadable referenced files are skipped without additional warnings.
+- R10.5 **Referenced-file size warnings:** for each traversed referenced Markdown file (first entry only), using the same thresholds as `SKILL.md`:
+  - total file line count ≥500 (CRLF normalized; trailing newline does not add an empty line) → warning `reference-file-too-many-lines`;
+  - `floor(rune_count(file content) / 4) >= 5000` → warning `reference-file-too-many-tokens`.
+  Size warnings are emitted when the file is first entered, before warnings for its own references.
+- R10.6 Bare prose paths outside Markdown links/images, autolinks, HTML links/images, inline code spans, and code-block lines are not interpreted.
+- R10.7 Warnings are ordered deterministically: `skill-md-too-many-lines`, `body-too-many-tokens`, then reference warnings in depth-first document order; a referenced file's size warnings precede its own reference warnings.
 
 ### R11 — Multi-path aggregation
 
@@ -192,6 +208,7 @@
 ### Constraints
 - No network access; no filesystem writes; no execution of skill content or bundled scripts.
 - File-reference existence checks never stat paths outside the skill root (absolute and escaping targets are warned without stat).
+- Only existing local Markdown files inside the skill root are read for nested reference traversal; non-Markdown targets are never parsed.
 - ASCII-only skill names; exact directory-name match; no normalization.
 - Hard spec requirements are errors; selected recommendations are warnings; warnings never fail validation.
 
@@ -212,10 +229,16 @@
 - Must not emit ANSI escapes when color is disabled or in JSON output.
 - Must not print stack traces or panic on malformed input.
 - Must not read/stat referenced paths that are absolute or escape the skill root.
+- Must not traverse non-Markdown referenced files.
+- Must not infinitely recurse on reference cycles or re-emit referenced-file size warnings for diamond references.
+- Must not accept empty or whitespace-only `allowed-tools` when the field is present.
 
 ### Edge cases
 - Empty body allowed; empty frontmatter is `frontmatter-not-mapping`; unclosed frontmatter; CRLF; duplicate YAML keys; frontmatter containing `---` only as delimiter.
-- Exact boundary values: name length 64/65, description 1024/1025, compatibility 500/501, line count 499/500, body runes 19,999/20,000.
+- Exact boundary values: name length 64/65, description 1024/1025, compatibility 500/501, body line count 499/500, body runes 19,999/20,000, referenced-file line count 499/500, referenced-file runes 19,999/20,000.
+- Code-block lines with shell commands or Markdown link syntax are ignored; single path-like tokens are checked.
+- Reference-style links resolve through definitions; HTML `<a href>`/`<img src>` are checked; autolinks with external schemes are ignored.
+- Reference chains: second hop warns; cycle warns and stops; diamond references parse once; non-Markdown targets are not traversed.
 - Multiple violations in one field report multiple errors.
 - Whitespace-only description is empty; zero-length compatibility is empty; whitespace-only compatibility is valid.
 - Path `.` resolves parent directory name from the absolute path.
@@ -224,7 +247,7 @@
 - Paths beginning with `-` work after `--`.
 
 ### Tie-breaking rules
-- Unknown fields sorted lexicographically; metadata violations sorted by rendered key; reference warnings in first-occurrence order; errors before warnings in human output; results in argument order.
+- Unknown fields sorted lexicographically; metadata violations sorted by rendered key; reference warnings in depth-first document order with dedupe by `(code, source, target)`; referenced-file size warnings before that file's reference warnings; errors before warnings in human output; results in argument order.
 
 ### Exception and error handling
 - Missing path / non-directory / unreadable `SKILL.md` are reported per-path findings with `valid: false` and I/O failure status; they do not abort other paths.
@@ -234,8 +257,8 @@
 
 ## Non-functional requirements
 
-- **Performance:** validation is linear in `SKILL.md` size plus reference stats; typical skill validates well under 100 ms; no network.
-- **Security:** never execute or source skill content/scripts; read-only; no shell invocation; reference stat confined to skill root; no secrets/env beyond color variables.
+- **Performance:** validation is linear in `SKILL.md` size plus total traversed referenced Markdown size; each referenced Markdown file is parsed at most once; typical skill validates well under 100 ms; no network.
+- **Security:** never execute or source skill content/scripts; read-only; no shell invocation; reference stat/read confined to the skill root; no secrets/env beyond color variables.
 - **Maintainability:** stable finding codes, deterministic ordering, pure validation boundary, requirement-linked tests, single documented output schema.
 - **Portability:** single static Go binary; LF/CRLF input; Linux/macOS/Windows path handling.
 - **CLI quality:** follows clig.dev basics: help on `-h`/`--help`, concise help on missing args, stdout/stderr separation, standard flag names, order-independent flags, `--` terminator, no catch-all/abbreviations, `NO_COLOR`/`TERM=dumb`/`--no-color` color handling, exit-code mapping, support URL in help.
@@ -251,10 +274,12 @@
 | AC5 | R3 | Unknown fields produce sorted `frontmatter-unknown-field` errors; all six allowed fields accepted. |
 | AC6 | R4 | Every name rule has a failing and passing case; 64-char valid, 65 invalid; multiple violations reported; mismatch reports both names; ASCII-only rejects Unicode/uppercase. |
 | AC7 | R5 | Missing/type/empty/whitespace/too-long cases; 1024 valid, 1025 invalid. |
-| AC8 | R6, R7, R9 | Type errors for license/allowed-tools; compatibility 0/1/500/501 boundaries; empty license/allowed-tools valid. |
+| AC8 | R6, R7, R9 | Type errors for license/allowed-tools; compatibility 0/1/500/501 boundaries; empty license valid; empty/whitespace-only allowed-tools invalid; multi-whitespace token lists valid. |
 | AC9 | R8 | Metadata non-mapping, non-string keys, non-string values (int/float/bool/null/list) rejected; quoted strings and empty map valid; sorted reporting. |
-| AC10 | R10.1–R10.2 | 499/500 lines and 19,999/20,000 body runes boundaries; warnings do not affect validity. |
-| AC11 | R10.3–R10.5 | Link/image/inline-code references: absolute, escaping, too-deep, missing warn; external URLs/anchors ignored; fragments stripped; deduped; ordering deterministic. |
+| AC10 | R10.1–R10.2 | 499/500 body lines (frontmatter excluded) and 19,999/20,000 body runes boundaries; warnings do not affect validity. |
+| AC11 | R10.3–R10.7 | Inline/reference links, images, autolinks, HTML, inline code, and single-token code-block lines extracted; absolute/escaping/too-deep/missing warn; external URLs/anchors ignored; fragments stripped; deduped; ordering deterministic. |
+| AC21 | R10.4 | Nested references traverse Markdown files; second hop warns `reference-chain-too-deep`; cycles warn `reference-cycle` without infinite recursion; non-Markdown targets not traversed; diamond references parse once. |
+| AC22 | R10.5 | Referenced Markdown files at 499/500 lines and 19,999/20,000 runes boundaries; `reference-file-too-many-lines` / `reference-file-too-many-tokens` warnings; emitted before nested reference warnings. |
 | AC12 | R11 | Multiple paths all validated, order preserved, duplicate paths repeated, overall valid conjunction. |
 | AC13 | R12 | Exit codes 0/1/2/3 including precedence of I/O over validation and warnings staying 0. |
 | AC14 | R13.1–R13.6 | Command/help/version/no-args/missing-paths/unknown-command suggestion/no-catch-all/no-abbreviation/help-anywhere behavior. |
@@ -267,7 +292,7 @@
 
 ## Assumptions
 
-See `clarification-log.md` assumptions A1–A15.
+See `clarification-log.md` assumptions A1–A19.
 
 ## Glossary
 
@@ -283,4 +308,8 @@ See `clarification-log.md` assumptions A1–A15.
 - **Usage error:** Invalid CLI invocation (exit `2`).
 - **Finding:** A `{code, message}` pair in errors or warnings.
 - **One level deep:** A referenced path with at most one directory component (e.g. `references/REFERENCE.md`); deeper paths warn.
-- **Estimated tokens:** `floor(rune_count(body) / 4)`.
+- **Estimated tokens:** `floor(rune_count(body) / 4)` (or `floor(rune_count(file content) / 4)` for referenced Markdown files).
+- **Path-like token:** A single non-empty token with no whitespace, not starting with `-`, containing only `[A-Za-z0-9._/-]`, and either containing `/` or ending with a file extension matching `\.[A-Za-z][A-Za-z0-9]{0,7}`.
+- **Referenced Markdown file:** An existing local `.md`/`.markdown` file inside the skill root reached by a reference from `SKILL.md` or another referenced Markdown file.
+- **Reference chain:** The path of references from `SKILL.md` to a referenced file and, if present, onward to another file. Direct references are one level; references from a referenced file are second-hop chain edges.
+- **Reference cycle:** A reference whose target is any file already in the current ancestor chain, including `SKILL.md`.

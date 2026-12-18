@@ -201,3 +201,71 @@
 - Cobra default help/usage/error formatting must be overridden to satisfy stdout/stderr, exit codes, and help-content requirements.
 - Unreadable-file test depends on non-root execution; skip when `os.Geteuid() == 0`.
 - Reference extraction regex must avoid matching images/links incorrectly; covered by R10 tests.
+
+---
+
+## Follow-up 2 — additional mechanical validations (R9.2, R10.1, R10.3–R10.7)
+
+**Scope:** implement the five additional mechanical validations requested after the initial delivery:
+1. `allowed-tools` token shape validation.
+2. Complete Markdown file-reference extraction using a CommonMark parser.
+3. Nested reference-chain and cycle traversal.
+4. Referenced-file size warnings.
+5. Body-only line counting for `skill-md-too-many-lines`.
+
+**Declared file scope:**
+- `go.mod`, `go.sum`
+- `internal/skill/validate.go`
+- `internal/skill/references.go`
+- `internal/skill/validate_test.go`
+- `internal/skill/references_test.go` (new)
+- `internal/cli/run_test.go`
+- `README.md`
+- `docs/spec/{behavioral-spec,clarification-log,context-map,plan,audit-log}.md`
+
+### Task F2.1 — `allowed-tools` shape and body-only line count (R9.2, R10.1)
+
+**Tests first (must fail before implementation):**
+- Update `TestR9_AllowedTools_TypeAndValues`: empty and whitespace-only strings produce `allowed-tools-format`; multiple spaces/tabs/newlines and leading/trailing whitespace are valid; non-string remains `allowed-tools-type`.
+- Update `TestR10_Lines_499NoWarning_500Warning`: boundary counts Markdown body lines only; frontmatter lines excluded.
+- Update CLI warning fixtures/messages (`makeWarningOnlySkill`, `TestR14_HumanOutput_ExactFormat`) to 500 body lines and the new message.
+- `TestR10_Warnings_DoNotAffectValidity` uses 500 body lines.
+
+**Implementation:** `validateAllowedTools` checks `len(strings.Fields(value)) == 0`; `validateWarnings` counts `doc.body` lines.
+
+### Task F2.2 — Markdown extraction, chains, cycles, referenced-file sizes (R10.3–R10.7)
+
+**Tests first (must fail before implementation; `internal/skill/references_test.go`):**
+- `TestR10_Reference_ReferenceStyleLink_Checked` (resolved definition; existing and missing targets)
+- `TestR10_Reference_HTML_Checked` (`<a href>` and `<img src>`; external href ignored)
+- `TestR10_Reference_Autolink_Ignored` (external URL/mailto autolinks ignored)
+- `TestR10_Reference_CodeBlock_SinglePathTokenChecked` (fenced and indented single-token lines; shell command lines ignored; Markdown link syntax in code fence ignored)
+- `TestR10_Reference_InlineCode_PathLikeTokenChecked` (`REFERENCE.md` checked; `v1.2`/non-path ignored)
+- `TestR10_Reference_Chain_SecondHop_Warns` (`reference-chain-too-deep` with source/target; direct reference allowed)
+- `TestR10_Reference_Chain_Cycle_Warns` (mutual cycle and self-cycle emit `reference-cycle`, no infinite recursion)
+- `TestR10_Reference_Chain_Diamond_ParsesOnce` (size warning not duplicated; chain warnings per source)
+- `TestR10_Reference_Chain_NonMarkdownNotTraversed` (scripts/assets not parsed)
+- `TestR10_Reference_Chain_NestedHygiene` (nested missing/absolute/escape/too-deep checks)
+- `TestR10_Reference_FileSize_LinesBoundary` (499/500 lines)
+- `TestR10_Reference_FileSize_TokensBoundary` (19,999/20,000 runes)
+- `TestR10_Reference_FileSize_OrderBeforeNestedReferences`
+- `TestR10_Reference_WarningOrder_DFS` (deterministic depth-first order and dedupe)
+
+**Implementation:**
+- Add `github.com/yuin/goldmark` and `golang.org/x/net/html` modules.
+- Parse Markdown AST in document order; extract Link/Image destinations, AutoLink URLs, raw HTML `<a href>`/`<img src>`, path-like CodeSpan content, and single path-like tokens from FencedCodeBlock/CodeBlock lines.
+- Replace regex scanner; preserve existing reference classification and `(code, source, target)` dedupe.
+- Add depth-first traversal of referenced `.md`/`.markdown` files with ancestor cycle detection, visited-file set, nested hygiene checks, chain warnings, and size warnings.
+
+### Task F2.3 — Docs and verification (R16, R17)
+
+- Update `README.md` rule/warning tables and output examples for `allowed-tools-format`, body-only line count, new reference extraction constructs, `reference-chain-too-deep`, `reference-cycle`, `reference-file-too-many-lines`, `reference-file-too-many-tokens`.
+- Update `docs/spec/audit-log.md` with TDD evidence, inventory, verification, and measurements.
+
+**Verification commands:**
+- `mise exec -- go test ./...`
+- `mise exec -- go vet ./...`
+- `mise exec -- go build ./...`
+- `mise exec -- golangci-lint run`
+- `mise run test && mise run lint && mise run build`
+- `git status --porcelain` inventory check

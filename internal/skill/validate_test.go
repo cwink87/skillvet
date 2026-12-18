@@ -720,24 +720,36 @@ func TestR9_AllowedTools_TypeAndValues(t *testing.T) {
 			t.Fatalf("allowed-tools string must be valid, got errors: %+v", res.Errors)
 		}
 	})
-	t.Run("empty string valid", func(t *testing.T) {
+	t.Run("empty string invalid", func(t *testing.T) {
 		dir := makeSkill(t, "my-skill", "---\nname: my-skill\ndescription: A test skill\nallowed-tools: \"\"\n---\nBody\n")
 		res := skill.Validate(dir)
+		if res.Valid {
+			t.Fatal("empty allowed-tools must be invalid")
+		}
+		requireCode(t, res.Errors, "allowed-tools-format")
+	})
+	t.Run("whitespace only invalid", func(t *testing.T) {
+		dir := makeSkill(t, "my-skill", "---\nname: my-skill\ndescription: A test skill\nallowed-tools: \"   \\t  \"\n---\nBody\n")
+		res := skill.Validate(dir)
+		if res.Valid {
+			t.Fatal("whitespace-only allowed-tools must be invalid")
+		}
+		requireCode(t, res.Errors, "allowed-tools-format")
+	})
+	t.Run("multiple whitespace separators valid", func(t *testing.T) {
+		dir := makeSkill(t, "my-skill", "---\nname: my-skill\ndescription: A test skill\nallowed-tools: \"  Bash(git:*)   Bash(jq:*)\\tRead  \"\n---\nBody\n")
+		res := skill.Validate(dir)
 		if !res.Valid {
-			t.Fatalf("empty allowed-tools must be valid, got errors: %+v", res.Errors)
+			t.Fatalf("whitespace-separated allowed-tools must be valid, got errors: %+v", res.Errors)
 		}
 	})
 }
 
 // --- R10: warnings ---
 
-func skillWithTotalLines(t *testing.T, totalLines int) string {
+func skillWithBodyLines(t *testing.T, bodyLines int) string {
 	t.Helper()
 	frontmatter := "---\nname: my-skill\ndescription: A test skill\n---\n"
-	bodyLines := totalLines - 4
-	if bodyLines < 0 {
-		t.Fatalf("totalLines %d too small for frontmatter", totalLines)
-	}
 	var b strings.Builder
 	b.WriteString(frontmatter)
 	for i := 0; i < bodyLines; i++ {
@@ -747,16 +759,16 @@ func skillWithTotalLines(t *testing.T, totalLines int) string {
 }
 
 func TestR10_Lines_499NoWarning_500Warning(t *testing.T) {
-	t.Run("499 lines", func(t *testing.T) {
-		dir := skillWithTotalLines(t, 499)
+	t.Run("499 body lines", func(t *testing.T) {
+		dir := skillWithBodyLines(t, 499)
 		res := skill.Validate(dir)
 		if !res.Valid {
 			t.Fatalf("expected valid skill, got errors: %+v", res.Errors)
 		}
 		requireNoCode(t, res.Warnings, "skill-md-too-many-lines")
 	})
-	t.Run("500 lines", func(t *testing.T) {
-		dir := skillWithTotalLines(t, 500)
+	t.Run("500 body lines", func(t *testing.T) {
+		dir := skillWithBodyLines(t, 500)
 		res := skill.Validate(dir)
 		if !res.Valid {
 			t.Fatalf("warning must not make skill invalid, got errors: %+v", res.Errors)
@@ -765,6 +777,15 @@ func TestR10_Lines_499NoWarning_500Warning(t *testing.T) {
 		if !strings.Contains(f.Message, "500") {
 			t.Fatalf("message %q should mention 500 lines", f.Message)
 		}
+	})
+	t.Run("frontmatter lines excluded", func(t *testing.T) {
+		frontmatter := "---\nname: my-skill\ndescription: A test skill\nlicense: MIT\nmetadata:\n  author: \"a\"\n---\n"
+		dir := makeSkill(t, "my-skill", frontmatter+strings.Repeat("line\n", 499))
+		res := skill.Validate(dir)
+		if !res.Valid {
+			t.Fatalf("expected valid skill, got errors: %+v", res.Errors)
+		}
+		requireNoCode(t, res.Warnings, "skill-md-too-many-lines")
 	})
 }
 
@@ -912,7 +933,7 @@ func TestR10_Reference_DuplicateWarningsDeduped(t *testing.T) {
 }
 
 func TestR10_Warnings_DoNotAffectValidity(t *testing.T) {
-	dir := skillWithTotalLines(t, 500)
+	dir := skillWithBodyLines(t, 500)
 	res := skill.Validate(dir)
 	if !res.Valid {
 		t.Fatalf("warnings must not affect validity, got errors: %+v", res.Errors)

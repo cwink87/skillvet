@@ -14,6 +14,10 @@
 | Q10 | Ambiguity | Exit codes? | `0` valid, `1` validation failure, `2` usage error, `3` I/O failure. | Answered |
 | Q11 | Ambiguity | Output contract and JSON shape? | Confirmed proposed contract: reports to stdout, usage errors to stderr, human lines `<path>: valid\|invalid`, JSON object `{valid, results:[{path, valid, errors, warnings}]}`, `-q` suppresses human stdout, color rules. | Answered |
 | Q12 | Ambiguity | Go module path? | `github.com/cwink/skillcheck`. | Answered |
+| Q13 | Ambiguity | What makes `allowed-tools` a valid space-separated string? | At least one non-whitespace token; any whitespace separates tokens; leading/trailing/multiple whitespace allowed; empty/whitespace-only is an error (`allowed-tools-format`). | Answered |
+| Q14 | Ambiguity | How to extract references from code blocks? | Only fenced/indented code-block lines whose trimmed content is exactly one path-like token; ignore shell commands and Markdown link syntax inside code blocks. | Answered |
+| Q15 | Ambiguity | Nested reference chain and cycle semantics? | Traverse existing local Markdown files only; direct references are allowed; any reference from a referenced file warns `reference-chain-too-deep`; ancestor targets warn `reference-cycle` and stop; non-Markdown targets are not traversed. | Answered |
+| Q16 | Ambiguity | Referenced-file size thresholds? | Same as `SKILL.md`: ≥500 lines or ≥5000 estimated tokens (`reference-file-too-many-lines`, `reference-file-too-many-tokens`). | Answered |
 
 ## Assumptions (not asked, made explicit)
 
@@ -25,12 +29,16 @@
 | A4 | `compatibility` must be 1–500 characters (zero-length is invalid; whitespace-only is valid). | Spec says "1-500 characters if provided". |
 | A5 | Markdown body may be empty. | Spec's minimal example has frontmatter only and body has "no format restrictions". |
 | A6 | Subjective recommendations (description "what and when", recommended body sections, script quality, whether `compatibility` is necessary) are not checked. | Not deterministically testable without false positives; listed as non-goals. |
-| A7 | File-reference detection covers Markdown inline links/images and inline-code path spans only; bare prose paths are not interpreted. | Deterministic, low-false-positive extraction. |
+| A7 | File-reference detection covers Markdown inline/reference links/images, autolinks, HTML `<a href>`/`<img src>`, inline code spans, and single-token code-block lines; bare prose paths outside those constructs are not interpreted. | Deterministic Markdown AST extraction. |
 | A8 | Token estimate is `floor(rune_count(body) / 4)`. | Exact model tokenization is unavailable; documented heuristic. |
-| A9 | Line count is total `SKILL.md` lines after CRLF→LF normalization; a trailing newline does not add an empty line. | Matches "Keep your main SKILL.md under 500 lines". |
+| A9 | `skill-md-too-many-lines` counts only the Markdown body lines after CRLF→LF normalization; frontmatter lines are excluded; a trailing newline does not add an empty line. | Body is what the agent loads on activation; frontmatter is metadata. |
 | A10 | `--version` is a root-level flag; version string is `0.1.0` (overridable at build time). | Simple, testable contract. |
 | A11 | Help/version output is never colored; color applies only to validation report labels. | Keeps help stable and script-friendly. |
 | A12 | UTF-8 BOM is not stripped; file must start with `---`. | Spec-literal; BOM is non-goal. |
 | A13 | YAML duplicate mapping keys are invalid YAML. | Ambiguous/duplicate metadata is a configuration error. |
 | A14 | Paths are cleaned to absolute paths for reading and directory-name comparison; symlinks are not resolved. | Predictable parent directory name for `.` and relative paths. |
 | A15 | `--json` with `-q` still prints JSON; `-q` only suppresses human stdout. | Machine output must remain available. |
+| A16 | Path-like token definition for inline code and code-block lines: single token, no whitespace, not starting with `-`, chars `[A-Za-z0-9._/-]`, contains `/` or has a file extension `\.[A-Za-z][A-Za-z0-9]{0,7}`. | Low-false-positive deterministic extraction. |
+| A17 | Referenced Markdown files are `.md` or `.markdown` (case-insensitive) existing inside the skill root; non-Markdown targets are never parsed. | Avoids parsing scripts/assets as Markdown. |
+| A18 | Unreadable referenced Markdown files are skipped without an additional warning. | Reading failures beyond missing targets are not specified; keeps traversal safe. |
+| A19 | Reference warning dedupe key is `(code, source, target)`; referenced-file size warnings are emitted once per file on first entry. | Deterministic and useful when multiple files reference the same target. |

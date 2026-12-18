@@ -33,11 +33,13 @@
 |------|--------------|----------------|----------|
 | `mise.toml` | `[tools]`, `[tasks]` | Pin Go 1.27.4 and golangci-lint 2.16.0; define test/lint/build tasks | `mise ls` shows installed versions; user constraint |
 | `.golangci.yml` | linter config | Keep lint deterministic and enable vet/gofmt checks | R16 |
-| `go.mod`, `go.sum` | module `github.com/cwink/skillcheck` | Go module and code dependencies | R16.2 |
+| `go.mod`, `go.sum` | module `github.com/cwink/skillcheck` | Go module and code dependencies; add `github.com/yuin/goldmark` (CommonMark AST) and `golang.org/x/net/html` (HTML link/image attributes) | R16.2 |
 | `internal/skill/types.go` | `Finding`, `Result`, code constants | Public validation result model | R11, R14, R15 |
 | `internal/skill/parse.go` | `parseSkillMD` | Frontmatter delimiter extraction, CRLF normalization, YAML mapping parse, body extraction | R2 |
-| `internal/skill/validate.go` | `Validate(path string) Result` | Path checks, field rules, warnings, reference scan | R1–R10 |
-| `internal/skill/validate_test.go` | requirement tests `TestR1_*`…`TestR10_*` | Fail-to-pass acceptance tests for validator behavior | AC1–AC11, AC18 |
+| `internal/skill/validate.go` | `Validate(path string) Result` | Path checks, field rules, allowed-tools token shape, body line/token warnings | R1–R10 |
+| `internal/skill/references.go` | `validateWarnings`, Markdown extraction, chain traversal | CommonMark AST reference extraction (links, reference links, autolinks, HTML, inline code, code blocks); nested chain/cycle traversal; referenced-file size warnings; dedupe | R10.3–R10.7 |
+| `internal/skill/validate_test.go` | requirement tests `TestR1_*`…`TestR10_*` | Fail-to-pass acceptance tests for validator behavior (updated R9/R10 line rules) | AC1–AC11, AC18 |
+| `internal/skill/references_test.go` | requirement tests `TestR10_Reference_*` | Markdown extraction, chain/cycle, and referenced-file size tests | AC11, AC21, AC22 |
 | `internal/cli/run.go` | `Run(args []string, opts Options) int` | Command dispatch, help/version, flags, human/JSON output, color/quiet, exit-code aggregation | R11–R15 |
 | `internal/cli/run_test.go` | requirement tests `TestR11_*`…`TestR15_*` | Fail-to-pass acceptance tests for CLI behavior | AC12–AC18 |
 | `cmd/skillcheck/main.go` | `main` | Wire `os.Args`, stdout/stderr, env, TTY detection into `cli.Run` | R13, R14 |

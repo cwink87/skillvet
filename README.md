@@ -90,10 +90,10 @@ on a usage error stdout is empty.
 
 ```text
 my-skill: valid
-  warning: SKILL.md has 500 lines; keep it under 500 lines
+  warning: SKILL.md body has 500 lines; keep it under 500 lines
 bad-skill: invalid
   error: directory name "bad-skill" must match skill name "other-name"
-  warning: file reference "references/missing.md" does not exist relative to the skill root
+  warning: file reference "references/missing.md" in SKILL.md does not exist relative to the skill root
 ```
 
 - Per path: `<path>: valid` or `<path>: invalid`.
@@ -116,7 +116,7 @@ Exactly one JSON object followed by a newline:
         {"code": "name-invalid-characters", "message": "name \"My-Skill\" may only contain lowercase letters (a-z), digits (0-9), and hyphens (-)"}
       ],
       "warnings": [
-        {"code": "reference-missing", "message": "file reference \"references/missing.md\" does not exist relative to the skill root"}
+        {"code": "reference-missing", "message": "file reference \"references/missing.md\" in SKILL.md does not exist relative to the skill root"}
       ]
     }
   ]
@@ -187,6 +187,7 @@ Allowed fields are exactly: `name`, `description`, `license`, `compatibility`,
 | `metadata-non-string-key` | error | A `metadata` key is not a string. |
 | `metadata-non-string-value` | error | A `metadata` value is not a YAML string (numbers, booleans, null, sequences, mappings). Quote values such as `version: "1.0"`. |
 | `allowed-tools-type` | error | `allowed-tools` is present but not a string. |
+| `allowed-tools-format` | error | `allowed-tools` is present but empty or whitespace-only (must contain at least one non-whitespace tool token). |
 
 Notes:
 
@@ -198,7 +199,7 @@ Notes:
 - `compatibility`, if present, must be 1–500 characters (whitespace-only of length ≥1 is
   allowed).
 - `metadata` is a mapping from string keys to string values; an empty mapping is valid.
-- `allowed-tools` may be any string, including empty; its tool syntax is not parsed.
+- `allowed-tools` must contain at least one non-whitespace token; any whitespace separates tokens and leading/trailing/multiple whitespace is allowed. Its tool syntax and tool names are not parsed.
 - All applicable field errors are reported independently; multiple violations in one
   field produce multiple errors.
 
@@ -208,23 +209,43 @@ Warnings never make a skill invalid and never affect the exit code.
 
 | Code | Rule |
 |------|------|
-| `skill-md-too-many-lines` | Total `SKILL.md` line count is ≥500 (recommended: keep under 500). A trailing newline does not add an empty line. |
+| `skill-md-too-many-lines` | Markdown body line count (frontmatter excluded) is ≥500 (recommended: keep under 500). A trailing newline does not add an empty line. |
 | `body-too-many-tokens` | Estimated body tokens `floor(rune_count(body) / 4)` is ≥5000 (recommended: under 5000). |
 | `reference-absolute` | A file reference is absolute (`/...`, `C:...`, `file:...`). |
 | `reference-escapes-root` | A cleaned relative file reference is `..` or starts with `../`. |
 | `reference-too-deep` | A file reference has more than one directory level (e.g. `references/sub/file.md`). |
 | `reference-missing` | A relative file reference within the skill root does not exist. |
+| `reference-chain-too-deep` | A referenced file contains a local file reference (second hop or deeper from `SKILL.md`). |
+| `reference-cycle` | A reference targets a file already in the current ancestor chain (including `SKILL.md`). |
+| `reference-file-too-many-lines` | A traversed referenced Markdown file has ≥500 lines. |
+| `reference-file-too-many-tokens` | A traversed referenced Markdown file is estimated at ≥5000 tokens (`floor(rune_count(file content) / 4)`). |
 
-File references are detected only in the Markdown body, from:
+File references are extracted in document order from the Markdown body using a
+CommonMark parser:
 
-- Markdown inline links/images `[text](dest)` / `![alt](dest)` (first token in parentheses);
-- inline code spans `` `content` `` whose trimmed content contains `/` and no whitespace.
+- inline links/images `[text](dest)` / `![alt](dest)`;
+- reference-style links/images (`[text][id]`, `[text][]`, shortcut `[text]`) resolved through definitions;
+- autolinks (`<https://...>`, `<mailto:...>`);
+- inline/block raw HTML `<a href="...">` and `<img src="...">`;
+- inline code spans whose trimmed content is a path-like token;
+- fenced/indented code-block lines whose trimmed content is exactly one path-like token.
+
+A **path-like token** is a single non-empty token with no whitespace, does not start
+with `-`, contains only `[A-Za-z0-9._/-]`, and either contains `/` or ends with a file
+extension matching `\.[A-Za-z][A-Za-z0-9]{0,7}`. Code-block lines with multiple tokens
+(such as shell commands) or Markdown link syntax are ignored.
 
 Empty destinations, `#anchors`, and URI schemes (`://`, `mailto:`) are ignored. Fragments
 (`#...`) are stripped from local destinations; no percent-decoding is performed.
-Identical `(code, target)` warnings are emitted once in first-occurrence order. Bare
-prose paths are not interpreted. Existence checks are never performed for absolute or
-escaping targets.
+Identical `(code, source, target)` warnings are emitted once in depth-first document
+order. Bare prose paths are not interpreted. Existence checks are never performed for
+absolute or escaping targets.
+
+Nested references: existing local `.md`/`.markdown` files inside the skill root are
+traversed depth-first. A reference from a referenced file warns
+`reference-chain-too-deep` (unless it is a cycle, which warns `reference-cycle` and
+stops). Non-Markdown targets are not parsed or traversed. Each referenced Markdown file
+is parsed once for size warnings; unreadable referenced files are skipped.
 
 ## Non-goals
 

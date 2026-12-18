@@ -292,5 +292,9 @@ func validateAllowedTools(res *Result, root *yaml.Node) {
 	}
 	if !isStringNode(node) {
 		res.addError("allowed-tools-type", fmt.Sprintf("field allowed-tools must be a string (got %s)", nodeTypeLabel(node)))
+		return
+	}
+	if len(strings.Fields(node.Value)) == 0 {
+		res.addError("allowed-tools-format", "field allowed-tools must contain at least one non-whitespace tool token (space-separated string)")
 	}
 }
