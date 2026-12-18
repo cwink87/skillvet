@@ -1714,3 +1714,232 @@ func TestE11_Eval_AssertionHygiene(t *testing.T) {
 		}
 	})
 }
+
+func TestX1_Eval_VerifySchemaAndOptIn(t *testing.T) {
+	invalidManifests := map[string]string{
+		"verify null":        `{"cases":[{"id":"a","prompt":"p","assertions":[{"type":"contains","value":"x"}],"verify":null}]}`,
+		"verify string":      `{"cases":[{"id":"a","prompt":"p","assertions":[{"type":"contains","value":"x"}],"verify":"sh"}]}`,
+		"verify empty array": `{"cases":[{"id":"a","prompt":"p","assertions":[{"type":"contains","value":"x"}],"verify":[]}]}`,
+		"verify empty arg":   `{"cases":[{"id":"a","prompt":"p","assertions":[{"type":"contains","value":"x"}],"verify":["sh",""]}]}`,
+		"verify non-string":  `{"cases":[{"id":"a","prompt":"p","assertions":[{"type":"contains","value":"x"}],"verify":["sh",1]}]}`,
+	}
+	dir := evalValidSkill(t)
+	server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+		return http.StatusOK, chatEnvelope("x")
+	})
+	for name, manifest := range invalidManifests {
+		t.Run(name, func(t *testing.T) {
+			writeEvalManifest(t, dir, manifest)
+			opts := evalOpts(server.URL)
+			opts.AllowVerifyScripts = true
+			res := skill.Eval(dir, opts)
+			if res.Error == "" {
+				t.Fatalf("expected schema error, got %+v", res)
+			}
+			assertEvalNoCalls(t, server)
+		})
+	}
+
+	t.Run("missing opt-in is config error before provider", func(t *testing.T) {
+		dir2 := evalValidSkill(t)
+		writeEvalManifest(t, dir2, evalManifestJSON(map[string]any{
+			"id":     "verify",
+			"prompt": "p",
+			"assertions": []map[string]any{
+				{"type": "contains", "value": "ok"},
+			},
+			"verify": []string{"sh", "-c", "grep -q ok"},
+		}))
+		server2 := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+			return http.StatusOK, chatEnvelope("ok")
+		})
+		res := skill.Eval(dir2, evalOpts(server2.URL))
+		if res.Error == "" || !res.ConfigError {
+			t.Fatalf("expected config error without opt-in, got %+v", res)
+		}
+		assertEvalNoCalls(t, server2)
+	})
+}
+
+func TestX2_Eval_VerifyExecution(t *testing.T) {
+	t.Run("passing verification with cwd, stdin, and env", func(t *testing.T) {
+		dir := evalValidSkill(t)
+		writeEvalManifest(t, dir, evalManifestJSON(map[string]any{
+			"id":     "verify-case",
+			"prompt": "p",
+			"assertions": []map[string]any{
+				{"type": "contains", "value": "ok"},
+			},
+			"verify": []string{"sh", "-c", `test "$SKILLCHECK_CASE_ID" = verify-case && test -f SKILL.md && grep -q ok`},
+		}))
+		server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+			return http.StatusOK, chatEnvelopeUsage("ok", 3, 2, 5)
+		})
+		opts := evalOpts(server.URL)
+		opts.AllowVerifyScripts = true
+		res := skill.Eval(dir, opts)
+		if res.Error != "" || len(res.Cases) != 1 || !res.Cases[0].Passed {
+			t.Fatalf("unexpected verify pass result: %+v", res)
+		}
+		c := res.Cases[0]
+		if c.Verify == nil || !c.Verify.Passed || c.Verify.ExitCode != 0 || c.Verify.Error != "" {
+			t.Fatalf("unexpected case verify: %+v", c.Verify)
+		}
+		if len(c.Runs) != 1 || c.Runs[0].Verify == nil || !c.Runs[0].Verify.Passed {
+			t.Fatalf("unexpected run verify: %+v", c.Runs)
+		}
+		if len(c.Verify.Command) != 3 || c.Verify.Command[0] != "sh" {
+			t.Fatalf("verify command not preserved: %+v", c.Verify.Command)
+		}
+	})
+
+	t.Run("nonzero exit fails run without error and captures output", func(t *testing.T) {
+		dir := evalValidSkill(t)
+		writeEvalManifest(t, dir, evalManifestJSON(map[string]any{
+			"id":     "verify-fail",
+			"prompt": "p",
+			"assertions": []map[string]any{
+				{"type": "contains", "value": "wrong"},
+			},
+			"verify": []string{"sh", "-c", `cat; echo verify-stderr >&2; exit 1`},
+		}))
+		server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+			return http.StatusOK, chatEnvelope("wrong")
+		})
+		opts := evalOpts(server.URL)
+		opts.AllowVerifyScripts = true
+		res := skill.Eval(dir, opts)
+		c := res.Cases[0]
+		if c.Passed || c.Error != "" || len(c.Runs) != 1 {
+			t.Fatalf("expected verify failure without run error: %+v", c)
+		}
+		run := c.Runs[0]
+		if run.Error != "" || run.Passed || run.Verify == nil {
+			t.Fatalf("unexpected run: %+v", run)
+		}
+		if run.Verify.Passed || run.Verify.ExitCode != 1 || run.Verify.Error != "" {
+			t.Fatalf("unexpected verify result: %+v", run.Verify)
+		}
+		if run.Verify.Stdout != "wrong" || !strings.Contains(run.Verify.Stderr, "verify-stderr") {
+			t.Fatalf("unexpected captured output: %+v", run.Verify)
+		}
+	})
+
+	t.Run("start error is run error", func(t *testing.T) {
+		dir := evalValidSkill(t)
+		writeEvalManifest(t, dir, evalManifestJSON(map[string]any{
+			"id":     "verify-start-error",
+			"prompt": "p",
+			"assertions": []map[string]any{
+				{"type": "contains", "value": "ok"},
+			},
+			"verify": []string{filepath.Join(t.TempDir(), "missing-command")},
+		}))
+		server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+			return http.StatusOK, chatEnvelope("ok")
+		})
+		opts := evalOpts(server.URL)
+		opts.AllowVerifyScripts = true
+		res := skill.Eval(dir, opts)
+		c := res.Cases[0]
+		if c.Passed || c.Error == "" || c.Verify == nil || c.Verify.Error == "" || c.Verify.ExitCode != -1 {
+			t.Fatalf("expected verify start error: %+v", c)
+		}
+	})
+
+	t.Run("timeout is run error", func(t *testing.T) {
+		dir := evalValidSkill(t)
+		writeEvalManifest(t, dir, evalManifestJSON(map[string]any{
+			"id":     "verify-timeout",
+			"prompt": "p",
+			"assertions": []map[string]any{
+				{"type": "contains", "value": "ok"},
+			},
+			"verify": []string{"sh", "-c", "sleep 1"},
+		}))
+		server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+			return http.StatusOK, chatEnvelope("ok")
+		})
+		opts := evalOpts(server.URL)
+		opts.AllowVerifyScripts = true
+		opts.Timeout = 20 * time.Millisecond
+		res := skill.Eval(dir, opts)
+		c := res.Cases[0]
+		if c.Passed || c.Error == "" || c.Verify == nil || c.Verify.Error == "" {
+			t.Fatalf("expected verify timeout error: %+v", c)
+		}
+		lower := strings.ToLower(c.Error + " " + c.Verify.Error)
+		if !strings.Contains(lower, "timeout") && !strings.Contains(lower, "timed out") && !strings.Contains(lower, "deadline") {
+			t.Fatalf("expected timeout/deadline error, got %q / %q", c.Error, c.Verify.Error)
+		}
+	})
+
+	t.Run("verify and judge both required to pass", func(t *testing.T) {
+		dir := evalValidSkill(t)
+		writeEvalManifest(t, dir, evalManifestJSON(map[string]any{
+			"id":              "verify-judge",
+			"prompt":          "p",
+			"expected_output": "expected",
+			"verify":          []string{"sh", "-c", "grep -q ok"},
+		}))
+		server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+			if call == 1 {
+				return http.StatusOK, chatEnvelope("ok")
+			}
+			return http.StatusOK, chatEnvelope(evalJudgeContent(true, "good", "e"))
+		})
+		opts := evalOpts(server.URL)
+		opts.AllowVerifyScripts = true
+		res := skill.Eval(dir, opts)
+		if res.Cases[0].Passed != true {
+			t.Fatalf("expected verify+judge pass: %+v", res.Cases[0])
+		}
+
+		server2 := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+			if call == 1 {
+				return http.StatusOK, chatEnvelope("no")
+			}
+			return http.StatusOK, chatEnvelope(evalJudgeContent(true, "good", "e"))
+		})
+		opts2 := evalOpts(server2.URL)
+		opts2.AllowVerifyScripts = true
+		res2 := skill.Eval(dir, opts2)
+		if res2.Cases[0].Passed || res2.Cases[0].Verify == nil || res2.Cases[0].Verify.Passed {
+			t.Fatalf("expected verify failure to fail case: %+v", res2.Cases[0])
+		}
+	})
+
+	t.Run("runs and paired verify per run and side", func(t *testing.T) {
+		dir := evalValidSkill(t)
+		writeEvalManifest(t, dir, evalManifestJSON(map[string]any{
+			"id":     "verify-runs",
+			"prompt": "p",
+			"assertions": []map[string]any{
+				{"type": "contains", "value": "ok"},
+			},
+			"verify": []string{"sh", "-c", "grep -q ok"},
+		}))
+		server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+			if call == 1 || call == 4 {
+				return http.StatusOK, chatEnvelope("ok")
+			}
+			return http.StatusOK, chatEnvelope("no")
+		})
+		opts := evalOpts(server.URL)
+		opts.AllowVerifyScripts = true
+		opts.Runs = 2
+		opts.Paired = true
+		opts.PassThreshold = 0.5
+		res := skill.Eval(dir, opts)
+		c := res.Cases[0]
+		if len(c.Runs) != 2 || len(c.Paired.WithoutSkill.Runs) != 2 {
+			t.Fatalf("unexpected runs: %+v", c)
+		}
+		if c.Runs[0].Verify == nil || !c.Runs[0].Verify.Passed || c.Runs[1].Verify == nil || c.Runs[1].Verify.Passed {
+			t.Fatalf("unexpected with-skill verify runs: %+v", c.Runs)
+		}
+		if c.Paired.WithoutSkill.Runs[0].Verify == nil || c.Paired.WithoutSkill.Runs[0].Verify.Passed || c.Paired.WithoutSkill.Runs[1].Verify == nil || !c.Paired.WithoutSkill.Runs[1].Verify.Passed {
+			t.Fatalf("unexpected without-skill verify runs: %+v", c.Paired.WithoutSkill.Runs)
+		}
+	})
+}

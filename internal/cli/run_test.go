@@ -746,6 +746,14 @@ func TestR17_README_CoversRequiredTopics(t *testing.T) {
 		"assertion_hygiene",
 		"without_skill",
 		"regression",
+		"skillcheck trigger",
+		"skillcheck compare",
+		"--allow-verify-scripts",
+		"evals/triggers.json",
+		"should_trigger",
+		"trigger_rate",
+		"current_wins",
+		"baseline_wins",
 		"confidence",
 		"evidence",
 		"Non-goals",
@@ -2848,4 +2856,776 @@ func TestE11_Eval_AssertionHygieneCLI(t *testing.T) {
 	if defaultRes.code != 1 || strings.Contains(defaultRes.stdout, "assertion hygiene:") {
 		t.Fatalf("default human output must not include hygiene line: %+v", defaultRes)
 	}
+}
+
+// --- T4: trigger command ---
+
+func cliTriggerManifest(cases ...map[string]any) string {
+	if cases == nil {
+		cases = []map[string]any{}
+	}
+	data, _ := json.Marshal(map[string]any{"cases": cases})
+	return string(data)
+}
+
+func writeCLITriggerManifest(t *testing.T, skillDir, manifest string) {
+	t.Helper()
+	writeCLIEvalFile(t, filepath.Join(skillDir, "evals", "triggers.json"), manifest)
+}
+
+func makeCLITriggerSkill(t *testing.T, manifest string) string {
+	t.Helper()
+	dir := makeCleanLintSkill(t, "my-skill")
+	writeCLITriggerManifest(t, dir, manifest)
+	return dir
+}
+
+func cliTriggerResponse(trigger bool, reason string) string {
+	data, _ := json.Marshal(map[string]any{"trigger": trigger, "reason": reason})
+	return string(data)
+}
+
+func simpleTriggerCase(id string, shouldTrigger bool) map[string]any {
+	return map[string]any{
+		"id":             id,
+		"query":          "query " + id,
+		"should_trigger": shouldTrigger,
+	}
+}
+
+func TestT4_Trigger_CLI(t *testing.T) {
+	passDir := makeCLITriggerSkill(t, cliTriggerManifest(simpleTriggerCase("pos", true), simpleTriggerCase("neg", false)))
+	failDir := makeCLITriggerSkill(t, cliTriggerManifest(simpleTriggerCase("neg", false)))
+	errorDir := makeCLITriggerSkill(t, cliTriggerManifest(simpleTriggerCase("err", true)))
+	missingManifestDir := makeCleanLintSkill(t, "my-skill")
+	invalidManifestDir := makeCleanLintSkill(t, "my-skill")
+	writeCLITriggerManifest(t, invalidManifestDir, `{}`)
+	missingPath := filepath.Join(t.TempDir(), "missing")
+
+	passServer := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+		if call == 1 {
+			return http.StatusOK, cliChatEnvelope(cliTriggerResponse(true, "matches"))
+		}
+		return http.StatusOK, cliChatEnvelope(cliTriggerResponse(false, "does not match"))
+	})
+	failServer := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+		return http.StatusOK, cliChatEnvelope(cliTriggerResponse(true, "wrongly triggered"))
+	})
+	errorServer := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+		return http.StatusInternalServerError, "boom"
+	})
+
+	cases := []struct {
+		name string
+		args []string
+		want int
+	}{
+		{"all pass", []string{"trigger", "--base-url", passServer.URL, "--model", "m", passDir}, 0},
+		{"case fail", []string{"trigger", "--base-url", failServer.URL, "--model", "m", failDir}, 1},
+		{"missing args", []string{"trigger"}, 2},
+		{"extra args", []string{"trigger", "--base-url", passServer.URL, "--model", "m", passDir, passDir}, 2},
+		{"unknown flag", []string{"trigger", "--bogus", passDir}, 2},
+		{"missing base url", []string{"trigger", "--model", "m", passDir}, 2},
+		{"missing model", []string{"trigger", "--base-url", passServer.URL, passDir}, 2},
+		{"invalid timeout", []string{"trigger", "--base-url", passServer.URL, "--model", "m", "--timeout", "bogus", passDir}, 2},
+		{"zero timeout", []string{"trigger", "--base-url", passServer.URL, "--model", "m", "--timeout", "0s", passDir}, 2},
+		{"runs zero", []string{"trigger", "--base-url", passServer.URL, "--model", "m", "--runs", "0", passDir}, 2},
+		{"runs negative", []string{"trigger", "--base-url", passServer.URL, "--model", "m", "--runs", "-1", passDir}, 2},
+		{"runs non-int", []string{"trigger", "--base-url", passServer.URL, "--model", "m", "--runs", "abc", passDir}, 2},
+		{"threshold zero", []string{"trigger", "--base-url", passServer.URL, "--model", "m", "--pass-threshold", "0", passDir}, 2},
+		{"threshold >1", []string{"trigger", "--base-url", passServer.URL, "--model", "m", "--pass-threshold", "1.1", passDir}, 2},
+		{"threshold non-number", []string{"trigger", "--base-url", passServer.URL, "--model", "m", "--pass-threshold", "abc", passDir}, 2},
+		{"skill missing", []string{"trigger", "--base-url", passServer.URL, "--model", "m", missingPath}, 3},
+		{"manifest missing", []string{"trigger", "--base-url", passServer.URL, "--model", "m", missingManifestDir}, 3},
+		{"manifest invalid", []string{"trigger", "--base-url", passServer.URL, "--model", "m", invalidManifestDir}, 3},
+		{"unreadable api key file", []string{"trigger", "--base-url", passServer.URL, "--model", "m", "--api-key-file", filepath.Join(t.TempDir(), "missing-key"), passDir}, 3},
+		{"run error", []string{"trigger", "--base-url", errorServer.URL, "--model", "m", errorDir}, 3},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := run(t, tc.args, nil, false)
+			if res.code != tc.want {
+				t.Fatalf("args %v: expected exit %d, got %d (stdout=%q stderr=%q)", tc.args, tc.want, res.code, res.stdout, res.stderr)
+			}
+		})
+	}
+
+	t.Run("json pre-case error prints empty results", func(t *testing.T) {
+		res := run(t, []string{"trigger", "--json", "--base-url", passServer.URL, "--model", "m", missingManifestDir}, nil, false)
+		if res.code != 3 || res.stdout != "{\"results\":[]}\n" || !strings.Contains(res.stderr, "error:") {
+			t.Fatalf("unexpected pre-case JSON error: %+v", res)
+		}
+	})
+	t.Run("config error with json prints empty stdout", func(t *testing.T) {
+		res := run(t, []string{"trigger", "--json", "--model", "m", passDir}, nil, false)
+		if res.code != 2 || res.stdout != "" || !strings.Contains(res.stderr, "base URL") {
+			t.Fatalf("unexpected config error: %+v", res)
+		}
+	})
+
+	t.Run("human output all pass and fail", func(t *testing.T) {
+		humanServer := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			if call == 1 {
+				return http.StatusOK, cliChatEnvelope(cliTriggerResponse(true, "matches"))
+			}
+			return http.StatusOK, cliChatEnvelope(cliTriggerResponse(false, "does not match"))
+		})
+		res := run(t, []string{"trigger", "--base-url", humanServer.URL, "--model", "m", passDir}, nil, false)
+		want := "trigger: ok\n" +
+			"  pass pos (1/1 triggered, positive)\n" +
+			"  pass neg (0/1 triggered, negative)\n"
+		if res.code != 0 || res.stderr != "" || res.stdout != want {
+			t.Fatalf("unexpected pass human output: %+v\nwant %q", res, want)
+		}
+
+		failRes := run(t, []string{"trigger", "--base-url", failServer.URL, "--model", "m", failDir}, nil, false)
+		wantFail := "trigger: 0/1 cases passed\n  fail neg (1/1 triggered, negative)\n"
+		if failRes.code != 1 || failRes.stderr != "" || failRes.stdout != wantFail {
+			t.Fatalf("unexpected fail human output: %+v\nwant %q", failRes, wantFail)
+		}
+	})
+
+	t.Run("json schema summary and splits", func(t *testing.T) {
+		dir := makeCLITriggerSkill(t, cliTriggerManifest(
+			map[string]any{"id": "train-pos", "query": "q1", "should_trigger": true, "split": "train"},
+			map[string]any{"id": "val-neg", "query": "q2", "should_trigger": false, "split": "validation"},
+			map[string]any{"id": "unsplit-pos", "query": "q3", "should_trigger": true},
+		))
+		server := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			triggered := call != 2
+			return http.StatusOK, cliChatEnvelopeUsage(cliTriggerResponse(triggered, "r"), call, call*2, call*3)
+		})
+		res := run(t, []string{"trigger", "--json", "--base-url", server.URL, "--model", "m", dir}, nil, false)
+		if res.code != 0 || res.stderr != "" {
+			t.Fatalf("unexpected trigger JSON result: %+v", res)
+		}
+		var doc struct {
+			Results []struct {
+				Path  string `json:"path"`
+				Cases []struct {
+					ID            string  `json:"id"`
+					ShouldTrigger bool    `json:"should_trigger"`
+					Split         string  `json:"split"`
+					Passed        bool    `json:"passed"`
+					TriggerRate   float64 `json:"trigger_rate"`
+					Error         string  `json:"error"`
+					Runs          []struct {
+						Triggered  bool   `json:"triggered"`
+						Reason     string `json:"reason"`
+						Error      string `json:"error"`
+						DurationMS int64  `json:"duration_ms"`
+						Usage      struct {
+							PromptTokens     int `json:"prompt_tokens"`
+							CompletionTokens int `json:"completion_tokens"`
+							TotalTokens      int `json:"total_tokens"`
+						} `json:"usage"`
+					} `json:"runs"`
+				} `json:"cases"`
+				Summary struct {
+					TotalCases          int     `json:"total_cases"`
+					PassedCases         int     `json:"passed_cases"`
+					TotalRuns           int     `json:"total_runs"`
+					TriggeredRuns       int     `json:"triggered_runs"`
+					PositiveTriggerRate float64 `json:"positive_trigger_rate"`
+					NegativeTriggerRate float64 `json:"negative_trigger_rate"`
+					Splits              []struct {
+						Split         string  `json:"split"`
+						Cases         int     `json:"cases"`
+						Passed        int     `json:"passed"`
+						Runs          int     `json:"runs"`
+						TriggeredRuns int     `json:"triggered_runs"`
+						TriggerRate   float64 `json:"trigger_rate"`
+					} `json:"splits"`
+				} `json:"summary"`
+			} `json:"results"`
+		}
+		if err := json.Unmarshal([]byte(res.stdout), &doc); err != nil {
+			t.Fatalf("invalid trigger JSON: %v\n%s", err, res.stdout)
+		}
+		if len(doc.Results) != 1 || doc.Results[0].Path != dir || len(doc.Results[0].Cases) != 3 {
+			t.Fatalf("unexpected results: %+v", doc.Results)
+		}
+		c0 := doc.Results[0].Cases[0]
+		if c0.ID != "train-pos" || !c0.ShouldTrigger || c0.Split != "train" || !c0.Passed || c0.TriggerRate != 1 || len(c0.Runs) != 1 || c0.Runs[0].Usage.TotalTokens != 3 {
+			t.Fatalf("unexpected first case: %+v", c0)
+		}
+		s := doc.Results[0].Summary
+		if s.TotalCases != 3 || s.PassedCases != 3 || s.TotalRuns != 3 || s.TriggeredRuns != 2 || s.PositiveTriggerRate != 1 || s.NegativeTriggerRate != 0 {
+			t.Fatalf("unexpected summary: %+v", s)
+		}
+		if len(s.Splits) != 3 || s.Splits[0].Split != "train" || s.Splits[1].Split != "validation" || s.Splits[2].Split != "unsplit" {
+			t.Fatalf("unexpected splits: %+v", s.Splits)
+		}
+	})
+
+	t.Run("runs threshold and env config", func(t *testing.T) {
+		dir := makeCLITriggerSkill(t, cliTriggerManifest(simpleTriggerCase("pos", true)))
+		server := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			if call == 1 {
+				return http.StatusOK, cliChatEnvelope(cliTriggerResponse(true, "yes"))
+			}
+			return http.StatusOK, cliChatEnvelope(cliTriggerResponse(false, "no"))
+		})
+		env := map[string]string{
+			"SKILLCHECK_LLM_BASE_URL": server.URL,
+			"SKILLCHECK_LLM_MODEL":    "env-model",
+			"SKILLCHECK_LLM_API_KEY":  "env-key",
+		}
+		// 1/2 triggered = 0.5; default threshold 0.5 passes positive.
+		res := run(t, []string{"trigger", "--runs", "2", dir}, env, false)
+		want := "trigger: ok\n  pass pos (1/2 triggered, positive)\n"
+		if res.code != 0 || res.stderr != "" || res.stdout != want {
+			t.Fatalf("unexpected runs/env result: %+v\nwant %q", res, want)
+		}
+		if server.Calls != 2 || server.Requests[0].Model != "env-model" || server.Headers[0].Get("Authorization") != "Bearer env-key" {
+			t.Fatalf("unexpected provider config: calls=%d req=%+v headers=%+v", server.Calls, server.Requests, server.Headers)
+		}
+		// Threshold 0.6 makes 1/2 fail.
+		server2 := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			if call == 1 {
+				return http.StatusOK, cliChatEnvelope(cliTriggerResponse(true, "yes"))
+			}
+			return http.StatusOK, cliChatEnvelope(cliTriggerResponse(false, "no"))
+		})
+		env2 := map[string]string{"SKILLCHECK_LLM_BASE_URL": server2.URL, "SKILLCHECK_LLM_MODEL": "m"}
+		res2 := run(t, []string{"trigger", "--runs", "2", "--pass-threshold", "0.6", dir}, env2, false)
+		if res2.code != 1 {
+			t.Fatalf("expected exit 1 at threshold 0.6, got %d (stdout=%q)", res2.code, res2.stdout)
+		}
+	})
+
+	t.Run("--evals override and api key file", func(t *testing.T) {
+		dir := makeCLITriggerSkill(t, cliTriggerManifest(simpleTriggerCase("default", true)))
+		override := filepath.Join(t.TempDir(), "custom-triggers.json")
+		writeCLIEvalFile(t, override, cliTriggerManifest(simpleTriggerCase("override", true)))
+		keyFile := filepath.Join(t.TempDir(), "key.txt")
+		if err := os.WriteFile(keyFile, []byte("file-key\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		server := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			return http.StatusOK, cliChatEnvelope(cliTriggerResponse(true, "yes"))
+		})
+		res := run(t, []string{"trigger", "--evals", override, "--base-url", server.URL, "--model", "m", "--api-key-file", keyFile, dir}, nil, false)
+		if res.code != 0 || !strings.Contains(res.stdout, "pass override") || strings.Contains(res.stdout, "default") {
+			t.Fatalf("unexpected override output: %+v", res)
+		}
+		if server.Headers[0].Get("Authorization") != "Bearer file-key" {
+			t.Fatalf("expected file key auth, got %q", server.Headers[0].Get("Authorization"))
+		}
+	})
+
+	t.Run("quiet color help and order independence", func(t *testing.T) {
+		dir := makeCLITriggerSkill(t, cliTriggerManifest(simpleTriggerCase("pos", true)))
+		server := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			return http.StatusOK, cliChatEnvelope(cliTriggerResponse(true, "yes"))
+		})
+		quiet := run(t, []string{"trigger", "-q", "--base-url", server.URL, "--model", "m", dir}, nil, false)
+		if quiet.code != 0 || quiet.stdout != "" || quiet.stderr != "" {
+			t.Fatalf("unexpected quiet result: %+v", quiet)
+		}
+		forced := run(t, []string{"trigger", "--base-url", server.URL, "--model", "m", dir}, map[string]string{"FORCE_COLOR": "1"}, false)
+		if !strings.Contains(forced.stdout, "\x1b[") {
+			t.Fatalf("expected color with FORCE_COLOR: %q", forced.stdout)
+		}
+		noColor := run(t, []string{"trigger", "--no-color", "--base-url", server.URL, "--model", "m", dir}, map[string]string{"FORCE_COLOR": "1"}, false)
+		if strings.Contains(noColor.stdout, "\x1b[") {
+			t.Fatalf("expected no color with --no-color: %q", noColor.stdout)
+		}
+		jsonColor := run(t, []string{"trigger", "--json", "--base-url", server.URL, "--model", "m", dir}, map[string]string{"FORCE_COLOR": "1"}, true)
+		if strings.Contains(jsonColor.stdout, "\x1b[") {
+			t.Fatalf("trigger JSON must never be colored: %q", jsonColor.stdout)
+		}
+		reordered := run(t, []string{"trigger", "--base-url", server.URL, dir, "--model", "m"}, nil, false)
+		if reordered.code != 0 || reordered.stdout != "trigger: ok\n  pass pos (1/1 triggered, positive)\n" {
+			t.Fatalf("unexpected reordered result: %+v", reordered)
+		}
+
+		for _, args := range [][]string{{"trigger", "--help"}, {"trigger", "-h"}, {"help", "trigger"}} {
+			helpRes := run(t, args, nil, false)
+			if helpRes.code != 0 || helpRes.stderr != "" {
+				t.Fatalf("args %v: expected help exit 0, got %+v", args, helpRes)
+			}
+			for _, want := range []string{
+				"Usage:", "skillcheck trigger <path>", "Examples:", "--evals", "--base-url", "--model",
+				"--api-key-file", "--timeout", "--runs", "--pass-threshold", "--json", "--quiet",
+				"--no-color", "--help", "SKILLCHECK_LLM_BASE_URL", "Exit codes", "https://github.com/cwink/skillcheck",
+			} {
+				if !strings.Contains(helpRes.stdout, want) {
+					t.Fatalf("args %v: trigger help missing %q:\n%s", args, want, helpRes.stdout)
+				}
+			}
+		}
+		rootHelp := run(t, []string{"--help"}, nil, false)
+		if !strings.Contains(rootHelp.stdout, "trigger") {
+			t.Fatalf("root help should list trigger:\n%s", rootHelp.stdout)
+		}
+		concise := run(t, nil, nil, false)
+		if !strings.Contains(concise.stdout, "skillcheck trigger <path>") {
+			t.Fatalf("concise help should list trigger usage:\n%s", concise.stdout)
+		}
+	})
+
+	t.Run("missing and extra args usage", func(t *testing.T) {
+		dir := makeCLITriggerSkill(t, cliTriggerManifest(simpleTriggerCase("pos", true)))
+		for _, args := range [][]string{{"trigger"}, {"trigger", dir, dir}} {
+			res := run(t, args, nil, false)
+			if res.code != 2 || res.stdout != "" {
+				t.Fatalf("args %v: expected usage exit 2, got %+v", args, res)
+			}
+			for _, want := range []string{"error:", "exactly one", "Usage:", "skillcheck trigger <path>", "skillcheck trigger --help"} {
+				if !strings.Contains(res.stderr, want) {
+					t.Fatalf("args %v: stderr missing %q: %q", args, want, res.stderr)
+				}
+			}
+		}
+	})
+}
+
+func TestX2_Eval_VerifyCLI(t *testing.T) {
+	verifyManifest := cliEvalManifest(map[string]any{
+		"id":     "verify",
+		"prompt": "p",
+		"assertions": []map[string]any{
+			{"type": "contains", "value": "ok"},
+		},
+		"verify": []string{"sh", "-c", "grep -q ok"},
+	})
+
+	t.Run("missing opt-in exits 2 before provider", func(t *testing.T) {
+		dir := makeCLIEvalSkill(t, verifyManifest)
+		server := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			return http.StatusOK, cliChatEnvelope("ok")
+		})
+		res := run(t, []string{"eval", "--base-url", server.URL, "--model", "m", dir}, nil, false)
+		if res.code != 2 || res.stdout != "" || !strings.Contains(res.stderr, "allow-verify-scripts") {
+			t.Fatalf("unexpected missing opt-in result: %+v", res)
+		}
+		if server.Calls != 0 {
+			t.Fatalf("expected no provider calls, got %d", server.Calls)
+		}
+		jsonRes := run(t, []string{"eval", "--json", "--base-url", server.URL, "--model", "m", dir}, nil, false)
+		if jsonRes.code != 2 || jsonRes.stdout != "" {
+			t.Fatalf("config error must print no stdout even with --json: %+v", jsonRes)
+		}
+	})
+
+	t.Run("passing verification human and json", func(t *testing.T) {
+		dir := makeCLIEvalSkill(t, verifyManifest)
+		server := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			return http.StatusOK, cliChatEnvelopeUsage("ok", 1, 2, 3)
+		})
+		res := run(t, []string{"eval", "--allow-verify-scripts", "--base-url", server.URL, "--model", "m", dir}, nil, false)
+		if res.code != 0 || res.stderr != "" || res.stdout != "eval: ok\n  pass verify\n" {
+			t.Fatalf("unexpected verify pass output: %+v", res)
+		}
+		jsonRes := run(t, []string{"eval", "--allow-verify-scripts", "--json", "--runs", "2", "--base-url", server.URL, "--model", "m", dir}, nil, false)
+		if jsonRes.code != 0 {
+			t.Fatalf("verify JSON failed: %+v", jsonRes)
+		}
+		var doc struct {
+			Results []struct {
+				Cases []struct {
+					ID     string `json:"id"`
+					Passed bool   `json:"passed"`
+					Verify *struct {
+						Command  []string `json:"command"`
+						Passed   bool     `json:"passed"`
+						ExitCode int      `json:"exit_code"`
+						Stdout   string   `json:"stdout"`
+						Stderr   string   `json:"stderr"`
+						Error    string   `json:"error"`
+					} `json:"verify"`
+					Runs []struct {
+						Verify *struct {
+							Passed   bool `json:"passed"`
+							ExitCode int  `json:"exit_code"`
+						} `json:"verify"`
+					} `json:"runs"`
+				} `json:"cases"`
+			} `json:"results"`
+		}
+		if err := json.Unmarshal([]byte(jsonRes.stdout), &doc); err != nil {
+			t.Fatalf("invalid verify JSON: %v\n%s", err, jsonRes.stdout)
+		}
+		c := doc.Results[0].Cases[0]
+		if !c.Passed || c.Verify == nil || !c.Verify.Passed || c.Verify.ExitCode != 0 || len(c.Verify.Command) != 3 || c.Verify.Error != "" {
+			t.Fatalf("unexpected case verify JSON: %+v", c)
+		}
+		if len(c.Runs) != 2 || c.Runs[0].Verify == nil || !c.Runs[0].Verify.Passed {
+			t.Fatalf("unexpected run verify JSON: %+v", c.Runs)
+		}
+	})
+
+	t.Run("verify failure is case failure", func(t *testing.T) {
+		dir := makeCLIEvalSkill(t, cliEvalManifest(map[string]any{
+			"id":     "verify-fail",
+			"prompt": "p",
+			"assertions": []map[string]any{
+				{"type": "contains", "value": "wrong"},
+			},
+			"verify": []string{"sh", "-c", "grep -q expected"},
+		}))
+		server := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			return http.StatusOK, cliChatEnvelope("wrong")
+		})
+		res := run(t, []string{"eval", "--allow-verify-scripts", "--base-url", server.URL, "--model", "m", dir}, nil, false)
+		want := "eval: 0/1 cases passed\n  fail verify-fail: verify failed: exit code 1\n"
+		if res.code != 1 || res.stderr != "" || res.stdout != want {
+			t.Fatalf("unexpected verify failure output: %+v\nwant %q", res, want)
+		}
+	})
+
+	t.Run("verify start error exits 3", func(t *testing.T) {
+		dir := makeCLIEvalSkill(t, cliEvalManifest(map[string]any{
+			"id":     "verify-start",
+			"prompt": "p",
+			"assertions": []map[string]any{
+				{"type": "contains", "value": "ok"},
+			},
+			"verify": []string{filepath.Join(t.TempDir(), "missing-command")},
+		}))
+		server := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			return http.StatusOK, cliChatEnvelope("ok")
+		})
+		res := run(t, []string{"eval", "--allow-verify-scripts", "--base-url", server.URL, "--model", "m", dir}, nil, false)
+		if res.code != 3 || res.stderr != "" || !strings.Contains(res.stdout, "error verify-start: verification failed to run:") {
+			t.Fatalf("unexpected verify start error output: %+v", res)
+		}
+	})
+
+	t.Run("help lists flag", func(t *testing.T) {
+		res := run(t, []string{"eval", "--help"}, nil, false)
+		if res.code != 0 || !strings.Contains(res.stdout, "--allow-verify-scripts") {
+			t.Fatalf("eval help missing --allow-verify-scripts: %+v", res)
+		}
+	})
+}
+
+// --- M5: compare command ---
+
+func makeCLICompareSkill(t *testing.T, name, body string) string {
+	t.Helper()
+	dir := makeSkillDir(t, name)
+	content := "---\nname: " + name + "\ndescription: \"Extract PDFs. Use when handling PDFs.\"\n---\n" + body
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func cliCompareJudgeContent(winner, reason, evidence string) string {
+	data, _ := json.Marshal(map[string]any{"winner": winner, "reason": reason, "evidence": evidence})
+	return string(data)
+}
+
+func TestM5_Compare_CLI(t *testing.T) {
+	cur := makeCLICompareSkill(t, "cur-skill", "CURRENT_BODY\n")
+	base := makeCLICompareSkill(t, "base-skill", "BASELINE_BODY\n")
+	writeCLIEvalManifest(t, cur, cliEvalManifest(simpleEvalCase("case", "ok")))
+	missingManifestCur := makeCLICompareSkill(t, "cur-skill", "CURRENT_BODY\n")
+	invalidManifestCur := makeCLICompareSkill(t, "cur-skill", "CURRENT_BODY\n")
+	writeCLIEvalManifest(t, invalidManifestCur, `{}`)
+	missingPath := filepath.Join(t.TempDir(), "missing")
+
+	newWinServer := func(winner string) *cliEvalServer {
+		return newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			switch call {
+			case 1, 2:
+				return http.StatusOK, cliChatEnvelope("ok")
+			default:
+				return http.StatusOK, cliChatEnvelope(cliCompareJudgeContent(winner, "reason text", "evidence text"))
+			}
+		})
+	}
+	curWinServer := newWinServer("A")
+	baseWinServer := newWinServer("B")
+	tieServer := newWinServer("tie")
+	execErrServer := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+		return http.StatusInternalServerError, "boom"
+	})
+	judgeErrServer := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+		if call <= 2 {
+			return http.StatusOK, cliChatEnvelope("ok")
+		}
+		return http.StatusInternalServerError, "judge boom"
+	})
+
+	cases := []struct {
+		name string
+		args []string
+		want int
+	}{
+		{"current win", []string{"compare", "--base-url", curWinServer.URL, "--model", "m", cur, base}, 0},
+		{"baseline win", []string{"compare", "--base-url", baseWinServer.URL, "--model", "m", cur, base}, 0},
+		{"tie", []string{"compare", "--base-url", tieServer.URL, "--model", "m", cur, base}, 0},
+		{"missing args", []string{"compare"}, 2},
+		{"one arg", []string{"compare", cur}, 2},
+		{"extra arg", []string{"compare", cur, base, cur}, 2},
+		{"unknown flag", []string{"compare", "--bogus", cur, base}, 2},
+		{"missing base url", []string{"compare", "--model", "m", cur, base}, 2},
+		{"missing model", []string{"compare", "--base-url", curWinServer.URL, cur, base}, 2},
+		{"invalid timeout", []string{"compare", "--base-url", curWinServer.URL, "--model", "m", "--timeout", "bogus", cur, base}, 2},
+		{"zero timeout", []string{"compare", "--base-url", curWinServer.URL, "--model", "m", "--timeout", "0s", cur, base}, 2},
+		{"current missing", []string{"compare", "--base-url", curWinServer.URL, "--model", "m", missingPath, base}, 3},
+		{"baseline missing", []string{"compare", "--base-url", curWinServer.URL, "--model", "m", cur, missingPath}, 3},
+		{"manifest missing", []string{"compare", "--base-url", curWinServer.URL, "--model", "m", missingManifestCur, base}, 3},
+		{"manifest invalid", []string{"compare", "--base-url", curWinServer.URL, "--model", "m", invalidManifestCur, base}, 3},
+		{"unreadable api key file", []string{"compare", "--base-url", curWinServer.URL, "--model", "m", "--api-key-file", filepath.Join(t.TempDir(), "missing-key"), cur, base}, 3},
+		{"execution error", []string{"compare", "--base-url", execErrServer.URL, "--model", "m", cur, base}, 3},
+		{"judge error", []string{"compare", "--base-url", judgeErrServer.URL, "--model", "m", cur, base}, 3},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := run(t, tc.args, nil, false)
+			if res.code != tc.want {
+				t.Fatalf("args %v: expected exit %d, got %d (stdout=%q stderr=%q)", tc.args, tc.want, res.code, res.stdout, res.stderr)
+			}
+		})
+	}
+
+	t.Run("json pre-case error and config error", func(t *testing.T) {
+		res := run(t, []string{"compare", "--json", "--base-url", curWinServer.URL, "--model", "m", missingManifestCur, base}, nil, false)
+		if res.code != 3 || !strings.Contains(res.stderr, "error:") {
+			t.Fatalf("unexpected pre-case compare JSON: %+v", res)
+		}
+		var doc struct {
+			Current  string `json:"current"`
+			Baseline string `json:"baseline"`
+			Cases    []any  `json:"cases"`
+			Summary  struct {
+				TotalCases   int `json:"total_cases"`
+				CurrentWins  int `json:"current_wins"`
+				BaselineWins int `json:"baseline_wins"`
+				Ties         int `json:"ties"`
+				ErrorCases   int `json:"error_cases"`
+			} `json:"summary"`
+		}
+		if err := json.Unmarshal([]byte(res.stdout), &doc); err != nil {
+			t.Fatalf("invalid pre-case JSON: %v\n%s", err, res.stdout)
+		}
+		if doc.Current != missingManifestCur || doc.Baseline != base || doc.Cases == nil || len(doc.Cases) != 0 || doc.Summary.TotalCases != 0 {
+			t.Fatalf("unexpected pre-case doc: %+v", doc)
+		}
+		configRes := run(t, []string{"compare", "--json", "--model", "m", cur, base}, nil, false)
+		if configRes.code != 2 || configRes.stdout != "" || !strings.Contains(configRes.stderr, "base URL") {
+			t.Fatalf("unexpected config error: %+v", configRes)
+		}
+	})
+
+	t.Run("human output formats", func(t *testing.T) {
+		srv := newWinServer("A")
+		res := run(t, []string{"compare", "--base-url", srv.URL, "--model", "m", cur, base}, nil, false)
+		want := "compare: current 1, baseline 0, ties 0\n  current case: reason text\n"
+		if res.code != 0 || res.stderr != "" || res.stdout != want {
+			t.Fatalf("unexpected current-win output: %+v\nwant %q", res, want)
+		}
+
+		srv2 := newWinServer("B")
+		res = run(t, []string{"compare", "--base-url", srv2.URL, "--model", "m", cur, base}, nil, false)
+		want = "compare: current 0, baseline 1, ties 0\n  baseline case: reason text\n"
+		if res.code != 0 || res.stdout != want {
+			t.Fatalf("unexpected baseline-win output: %+v\nwant %q", res, want)
+		}
+
+		srv3 := newWinServer("tie")
+		res = run(t, []string{"compare", "--base-url", srv3.URL, "--model", "m", cur, base}, nil, false)
+		want = "compare: current 0, baseline 0, ties 1\n  tie case: reason text\n"
+		if res.code != 0 || res.stdout != want {
+			t.Fatalf("unexpected tie output: %+v\nwant %q", res, want)
+		}
+
+		srv4 := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			return http.StatusInternalServerError, "boom"
+		})
+		res = run(t, []string{"compare", "--base-url", srv4.URL, "--model", "m", cur, base}, nil, false)
+		want = "compare: current 0, baseline 0, ties 0, errors 1\n  error case: compare provider returned HTTP 500: boom\n"
+		if res.code != 3 || res.stdout != want {
+			t.Fatalf("unexpected error output: %+v\nwant %q", res, want)
+		}
+	})
+
+	t.Run("json schema", func(t *testing.T) {
+		srv := newWinServer("A")
+		res := run(t, []string{"compare", "--json", "--base-url", srv.URL, "--model", "m", cur, base}, nil, false)
+		if res.code != 0 || res.stderr != "" || strings.Contains(res.stdout, "\x1b[") || !strings.HasSuffix(res.stdout, "\n") {
+			t.Fatalf("unexpected compare JSON result: %+v", res)
+		}
+		var doc struct {
+			Current  string `json:"current"`
+			Baseline string `json:"baseline"`
+			Cases    []struct {
+				ID      string `json:"id"`
+				Current struct {
+					Passed     bool   `json:"passed"`
+					Output     string `json:"output"`
+					Assertions []struct {
+						Type   string `json:"type"`
+						Value  string `json:"value"`
+						Passed bool   `json:"passed"`
+					} `json:"assertions"`
+					DurationMS int64 `json:"duration_ms"`
+					Usage      struct {
+						TotalTokens int `json:"total_tokens"`
+					} `json:"usage"`
+				} `json:"current"`
+				Baseline struct {
+					Passed     bool  `json:"passed"`
+					Assertions []any `json:"assertions"`
+				} `json:"baseline"`
+				Winner   string `json:"winner"`
+				Reason   string `json:"reason"`
+				Evidence string `json:"evidence"`
+				Error    string `json:"error"`
+			} `json:"cases"`
+			Summary struct {
+				TotalCases   int `json:"total_cases"`
+				CurrentWins  int `json:"current_wins"`
+				BaselineWins int `json:"baseline_wins"`
+				Ties         int `json:"ties"`
+				ErrorCases   int `json:"error_cases"`
+			} `json:"summary"`
+		}
+		if err := json.Unmarshal([]byte(res.stdout), &doc); err != nil {
+			t.Fatalf("invalid compare JSON: %v\n%s", err, res.stdout)
+		}
+		if doc.Current != cur || doc.Baseline != base || len(doc.Cases) != 1 {
+			t.Fatalf("unexpected compare doc: %+v", doc)
+		}
+		c := doc.Cases[0]
+		if c.ID != "case" || !c.Current.Passed || c.Current.Output != "ok" || len(c.Current.Assertions) != 1 || !c.Current.Assertions[0].Passed || !c.Baseline.Passed || len(c.Baseline.Assertions) != 1 {
+			t.Fatalf("unexpected side results: %+v", c)
+		}
+		if c.Winner != "current" || c.Reason != "reason text" || c.Evidence != "evidence text" || c.Error != "" {
+			t.Fatalf("unexpected case: %+v", c)
+		}
+		if doc.Summary.TotalCases != 1 || doc.Summary.CurrentWins != 1 || doc.Summary.BaselineWins != 0 || doc.Summary.Ties != 0 || doc.Summary.ErrorCases != 0 {
+			t.Fatalf("unexpected summary: %+v", doc.Summary)
+		}
+	})
+
+	t.Run("config env judge model evals override and flags", func(t *testing.T) {
+		override := filepath.Join(t.TempDir(), "custom.json")
+		writeCLIEvalFile(t, override, cliEvalManifest(simpleEvalCase("override", "ok")))
+		keyFile := filepath.Join(t.TempDir(), "key.txt")
+		if err := os.WriteFile(keyFile, []byte("file-key\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		srv := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			switch call {
+			case 1, 2:
+				return http.StatusOK, cliChatEnvelope("ok")
+			default:
+				return http.StatusOK, cliChatEnvelope(cliCompareJudgeContent("tie", "same", "e"))
+			}
+		})
+		env := map[string]string{
+			"SKILLCHECK_LLM_BASE_URL":    "http://127.0.0.1:1",
+			"SKILLCHECK_LLM_MODEL":       "env-model",
+			"SKILLCHECK_LLM_JUDGE_MODEL": "env-judge",
+			"SKILLCHECK_LLM_API_KEY":     "env-key",
+		}
+		res := run(t, []string{"compare", "--base-url", srv.URL, "--model", "flag-model", "--judge-model", "flag-judge", "--api-key-file", keyFile, "--evals", override, cur, base}, env, false)
+		if res.code != 0 || res.stderr != "" {
+			t.Fatalf("unexpected compare config result: %+v", res)
+		}
+		if len(srv.Requests) != 3 || srv.Requests[0].Model != "flag-model" || srv.Requests[1].Model != "flag-model" || srv.Requests[2].Model != "flag-judge" {
+			t.Fatalf("unexpected models: %+v", srv.Requests)
+		}
+		if srv.Headers[0].Get("Authorization") != "Bearer file-key" {
+			t.Fatalf("expected file key auth, got %q", srv.Headers[0].Get("Authorization"))
+		}
+		if !strings.Contains(res.stdout, "tie override") {
+			t.Fatalf("override manifest not used: %q", res.stdout)
+		}
+
+		// Env fallback and judge model fallback.
+		srv2 := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			switch call {
+			case 1, 2:
+				return http.StatusOK, cliChatEnvelope("ok")
+			default:
+				return http.StatusOK, cliChatEnvelope(cliCompareJudgeContent("tie", "same", "e"))
+			}
+		})
+		env2 := map[string]string{
+			"SKILLCHECK_LLM_BASE_URL": srv2.URL,
+			"SKILLCHECK_LLM_MODEL":    "env-model",
+			"SKILLCHECK_LLM_API_KEY":  "env-key",
+		}
+		res = run(t, []string{"compare", cur, base}, env2, false)
+		if res.code != 0 || len(srv2.Requests) != 3 || srv2.Requests[0].Model != "env-model" || srv2.Requests[2].Model != "env-model" {
+			t.Fatalf("unexpected env fallback: %+v requests=%+v", res, srv2.Requests)
+		}
+		if srv2.Headers[0].Get("Authorization") != "Bearer env-key" {
+			t.Fatalf("expected env key auth, got %q", srv2.Headers[0].Get("Authorization"))
+		}
+
+		// Flags order independence.
+		srv3 := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			switch call {
+			case 1, 2:
+				return http.StatusOK, cliChatEnvelope("ok")
+			default:
+				return http.StatusOK, cliChatEnvelope(cliCompareJudgeContent("tie", "same", "e"))
+			}
+		})
+		reordered := run(t, []string{"compare", "--base-url", srv3.URL, cur, "--model", "m", base}, nil, false)
+		if reordered.code != 0 {
+			t.Fatalf("flags must be order-independent: %+v", reordered)
+		}
+	})
+
+	t.Run("quiet color help and usage", func(t *testing.T) {
+		srv := newWinServer("A")
+		quiet := run(t, []string{"compare", "-q", "--base-url", srv.URL, "--model", "m", cur, base}, nil, false)
+		if quiet.code != 0 || quiet.stdout != "" || quiet.stderr != "" {
+			t.Fatalf("unexpected quiet compare: %+v", quiet)
+		}
+		forced := run(t, []string{"compare", "--base-url", srv.URL, "--model", "m", cur, base}, map[string]string{"FORCE_COLOR": "1"}, false)
+		if !strings.Contains(forced.stdout, "\x1b[") {
+			t.Fatalf("expected color with FORCE_COLOR: %q", forced.stdout)
+		}
+		noColor := run(t, []string{"compare", "--no-color", "--base-url", srv.URL, "--model", "m", cur, base}, map[string]string{"FORCE_COLOR": "1"}, false)
+		if strings.Contains(noColor.stdout, "\x1b[") {
+			t.Fatalf("expected no color with --no-color: %q", noColor.stdout)
+		}
+		jsonColor := run(t, []string{"compare", "--json", "--base-url", srv.URL, "--model", "m", cur, base}, map[string]string{"FORCE_COLOR": "1"}, true)
+		if strings.Contains(jsonColor.stdout, "\x1b[") {
+			t.Fatalf("compare JSON must never be colored: %q", jsonColor.stdout)
+		}
+		for _, args := range [][]string{{"compare", "--help"}, {"compare", "-h"}, {"help", "compare"}} {
+			helpRes := run(t, args, nil, false)
+			if helpRes.code != 0 || helpRes.stderr != "" {
+				t.Fatalf("args %v: expected help exit 0, got %+v", args, helpRes)
+			}
+			for _, want := range []string{
+				"Usage:", "skillcheck compare <current> <baseline>", "Examples:", "--evals", "--base-url", "--model",
+				"--judge-model", "--api-key-file", "--timeout", "--json", "--quiet", "--no-color", "--help",
+				"SKILLCHECK_LLM_BASE_URL", "Exit codes", "https://github.com/cwink/skillcheck",
+			} {
+				if !strings.Contains(helpRes.stdout, want) {
+					t.Fatalf("args %v: compare help missing %q:\n%s", args, want, helpRes.stdout)
+				}
+			}
+		}
+		rootHelp := run(t, []string{"--help"}, nil, false)
+		if !strings.Contains(rootHelp.stdout, "compare") {
+			t.Fatalf("root help should list compare:\n%s", rootHelp.stdout)
+		}
+		concise := run(t, nil, nil, false)
+		if !strings.Contains(concise.stdout, "skillcheck compare <current> <baseline>") {
+			t.Fatalf("concise help should list compare usage:\n%s", concise.stdout)
+		}
+		for _, args := range [][]string{{"compare"}, {"compare", cur}, {"compare", cur, base, cur}} {
+			res := run(t, args, nil, false)
+			if res.code != 2 || res.stdout != "" {
+				t.Fatalf("args %v: expected usage exit 2, got %+v", args, res)
+			}
+			for _, want := range []string{"error:", "exactly two", "Usage:", "skillcheck compare <current> <baseline>", "skillcheck compare --help"} {
+				if !strings.Contains(res.stderr, want) {
+					t.Fatalf("args %v: stderr missing %q: %q", args, want, res.stderr)
+				}
+			}
+		}
+	})
 }

@@ -11,7 +11,9 @@ it never changes `validate` output or exit codes. `skillcheck audit` adds corpus
 checks across multiple explicit skill directories. `skillcheck review` adds an opt-in
 LLM-assisted rubric review using an OpenAI-compatible HTTP endpoint. `skillcheck eval`
 runs LLM behavioral eval cases with deterministic assertions, an optional LLM judge,
-repeat trials, paired with/without-skill comparison, and assertion hygiene reporting.
+repeat trials, paired with/without-skill comparison, assertion hygiene reporting, and
+optional opt-in verification scripts. `skillcheck trigger` evaluates activation from
+name/description metadata, and `skillcheck compare` blind-judges two skill versions.
 
 ## Tooling (mise)
 
@@ -63,12 +65,17 @@ skillcheck eval --evals ./custom-evals.json --judge-model judge-model --base-url
 skillcheck eval --json --base-url http://localhost:11434/v1 --model llama3 ./my-skill
 skillcheck eval --runs 3 --pass-threshold 0.67 --base-url http://localhost:11434/v1 --model llama3 ./my-skill
 skillcheck eval --paired --json --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+skillcheck eval --allow-verify-scripts --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+skillcheck trigger --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+skillcheck compare --base-url http://localhost:11434/v1 --model llama3 ./current-skill ./baseline-skill
 skillcheck --help
 skillcheck validate --help
 skillcheck lint --help
 skillcheck audit --help
 skillcheck review --help
 skillcheck eval --help
+skillcheck trigger --help
+skillcheck compare --help
 skillcheck --version
 ```
 
@@ -87,15 +94,16 @@ and `eval` require exactly one skill directory and only call the network when co
 | `-q`, `--quiet` | Suppress all human-readable stdout output; exit code and stderr usage errors remain. Does not suppress `--json`. |
 | `--no-color` | Disable color output. |
 | `--strict` | Lint/audit/review only: exit `1` when any finding is emitted. |
-| `--evals` | Eval only: path to eval manifest JSON (default `<path>/evals/evals.json`). |
+| `--evals` | Eval/trigger/compare: manifest JSON path (defaults: `<path>/evals/evals.json` for eval/compare, `<path>/evals/triggers.json` for trigger). |
 | `--base-url` | Review/eval: OpenAI-compatible provider base URL (env `SKILLCHECK_LLM_BASE_URL`). |
 | `--model` | Review/eval: execution/provider model name (env `SKILLCHECK_LLM_MODEL`). |
 | `--judge-model` | Eval only: judge model name (env `SKILLCHECK_LLM_JUDGE_MODEL`, defaults to `--model`). |
 | `--api-key-file` | Review/eval: file containing the provider API key (env fallback `SKILLCHECK_LLM_API_KEY`; secrets are not accepted as flags). |
 | `--timeout` | Review/eval: provider request timeout (default `60s`). |
-| `--runs` | Eval only: number of runs per case (default `1`, must be >= 1). |
-| `--pass-threshold` | Eval only: case pass-rate threshold (default `1.0`, `0 < T <= 1`). |
+| `--runs` | Eval/trigger: number of runs per case (default `1`, must be >= 1). |
+| `--pass-threshold` | Eval/trigger: case pass-rate threshold (eval default `1.0`; trigger default `0.5`; `0 < T <= 1`). |
 | `--paired` | Eval only: run each case with the skill and without the skill bundle. |
+| `--allow-verify-scripts` | Eval only: allow executing case `verify` argv commands (default false). |
 | `--no-cache` | Review only: disable the review response cache. |
 | `-h`, `--help` | Show help. Works on the root command and subcommands, and ignores other arguments. |
 | `--version` | Print `skillcheck 0.1.0` and exit `0` (root flag). |
@@ -106,8 +114,10 @@ order-independent after the `lint`, `audit`, or `review` subcommand. Review loca
 (`--strict`, `--base-url`, `--model`, `--api-key-file`, `--timeout`, `--no-cache`) and
 the path are order-independent after `review`. Eval local flags (`--evals`,
 `--base-url`, `--model`, `--judge-model`, `--api-key-file`, `--timeout`, `--runs`,
-`--pass-threshold`, `--paired`) and the path are order-independent after `eval`. `--`
-terminates flag parsing.
+`--pass-threshold`, `--paired`, `--allow-verify-scripts`) and the path are order-independent
+after `eval`. Trigger local flags and the path are order-independent after `trigger`;
+compare local flags and both paths are order-independent after `compare`. `--` terminates
+flag parsing.
 
 Color is enabled only when all of the following hold: `--no-color` is absent,
 `NO_COLOR` is unset/empty, `FORCE_COLOR` is unset/empty/`0` **or** stdout is a TTY
@@ -159,6 +169,23 @@ with `TERM != dumb`. JSON output is never colored. Help/version output is never 
 | `1` | Eval ran with no case errors and at least one case failed its threshold or (with `--paired`) regressed. |
 | `2` | Usage/configuration error (missing/extra paths, unknown flag, missing base URL/model, invalid timeout, invalid `--runs` or `--pass-threshold`). |
 | `3` | Prerequisite/input/provider/judge error (missing skill or manifest, invalid manifest, unreadable API key file, or any case error), taking precedence over exit `1`. |
+
+### `trigger`
+
+| Code | Meaning |
+|------|---------|
+| `0` | Trigger evaluation ran and every case passed. |
+| `1` | At least one case failed its trigger-rate threshold and no case errors occurred. |
+| `2` | Usage/configuration error (missing/extra paths, unknown flag, missing base URL/model, invalid timeout, invalid `--runs`/`--pass-threshold`). |
+| `3` | Prerequisite/input/provider/schema error (missing skill/manifest, invalid manifest, unreadable API key file, or any run error), taking precedence over exit `1`. |
+
+### `compare`
+
+| Code | Meaning |
+|------|---------|
+| `0` | Comparison ran with no case errors (regardless of wins/ties). |
+| `2` | Usage/configuration error (missing/extra paths, unknown flag, missing base URL/model, invalid timeout). |
+| `3` | Prerequisite/input/provider/judge error (missing skill/manifest, invalid manifest, unreadable API key file, execution/judge error). |
 
 Help and version requests exit `0`. `skillcheck` with no arguments prints concise help
 to stdout and exits `2`.
@@ -682,6 +709,16 @@ must be a valid UTF-8 JSON object:
   (when paired) `paired`; top-level `summary` and `assertion_hygiene`. Assertion hygiene
   reports each assertion's `passed`/`failed`/`errors` counts across all runs and paired
   sides with status `always_pass`, `always_fail`, `mixed`, or `unverifiable`.
+- Optional verification scripts: a case may declare `verify` as a non-empty argv string
+  array. It is never executed unless `--allow-verify-scripts` is passed; otherwise eval
+  exits `2` before any provider call. When allowed, each run executes the argv without a
+  shell in the skill root, with raw model output on stdin, `SKILLCHECK_CASE_ID` in the
+  environment, and `--timeout` per command. Exit 0 passes; nonzero exit fails the run
+  (`verify failed: exit code <N>`); start failure/timeout is a run error (exit `3`).
+  Results include a `verify` object when verification ran:
+  `{command, passed, exit_code, stdout, stderr, error}` (stdout/stderr capped at 65,536
+  bytes). A run passes only when assertions, verification (when configured), and judge
+  (when configured) all pass. `compare` ignores `verify` fields.
 
 ### Eval human output
 
@@ -791,12 +828,177 @@ Default single-run JSON keeps exactly this case shape. Extended modes (`--runs >
   `case_id`, `index`, `type`, `value`, `passed`, `failed`, `errors`, `status`
   (`always_pass`, `always_fail`, `mixed`, or `unverifiable`).
 
+## Trigger output
+
+`skillcheck trigger <path>` evaluates whether a model activates a skill from its
+`name` and `description` only (no body, references, or scripts) for labeled queries.
+
+### Trigger manifest
+
+Default manifest: `<skill>/evals/triggers.json`; `--evals <file>` overrides it. Strict
+JSON object with required non-empty `cases`; unknown fields are errors:
+
+```json
+{
+  "cases": [
+    {"id": "pdf-invoice", "query": "Extract line items from this PDF", "should_trigger": true, "split": "train"},
+    {"id": "write-poem", "query": "Write a haiku about rain", "should_trigger": false, "split": "validation"}
+  ]
+}
+```
+
+- `id` required non-empty and unique; `query` required non-empty; `should_trigger`
+  required boolean; optional `split` is exactly `train` or `validation`.
+- Each case runs `--runs N` times; request is `POST /chat/completions` with
+  `temperature: 0` and system prompt requiring strict JSON
+  `{"trigger":true|false,"reason":"..."}`; user message is compact JSON
+  `{"name","description","query"}`.
+- `trigger_rate = triggered runs / N`; positive cases pass when `trigger_rate >= T`,
+  negative cases pass when `trigger_rate < T` (default `T = 0.5`).
+- Any run/provider/schema error makes the case error and exits `3` (precedence over `1`).
+
+### Trigger human output
+
+```text
+trigger: ok
+  pass pdf-invoice (1/1 triggered, positive, train)
+  pass write-poem (0/1 triggered, negative, validation)
+```
+
+- Header: `trigger: ok` or `trigger: <passed>/<total> cases passed`.
+- Per case: `  pass|fail <id> (<triggered>/<runs> triggered, <positive|negative>[, <split>])`
+  or `  error <id>: <error>`.
+- `-q`/`--quiet` suppresses human stdout; color applies only to `ok`/`pass` green and
+  `fail`/`error` red; JSON/help/version never colored.
+
+### Trigger JSON output (`--json`)
+
+Exactly one JSON object plus newline:
+
+```json
+{
+  "results": [
+    {
+      "path": "my-skill",
+      "cases": [
+        {
+          "id": "pdf-invoice",
+          "should_trigger": true,
+          "split": "train",
+          "passed": true,
+          "trigger_rate": 1.0,
+          "error": "",
+          "runs": [
+            {"triggered": true, "reason": "matches PDF extraction", "error": "", "duration_ms": 12,
+             "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}}
+          ]
+        }
+      ],
+      "summary": {
+        "total_cases": 1, "passed_cases": 1, "failed_cases": 0, "error_cases": 0,
+        "total_runs": 1, "triggered_runs": 1, "error_runs": 0,
+        "positive_cases": 1, "positive_passed": 1, "positive_trigger_rate": 1.0,
+        "negative_cases": 0, "negative_passed": 0, "negative_trigger_rate": 0.0,
+        "splits": [{"split": "train", "cases": 1, "passed": 1, "runs": 1, "triggered_runs": 1, "trigger_rate": 1.0}]
+      }
+    }
+  ]
+}
+```
+
+`results`, `cases`, `runs`, and `splits` are always arrays (`[]` when empty). `split` is
+`""` when absent; `splits` includes only present splits in order `train`, `validation`,
+`unsplit`. Positive/negative trigger rates are triggered runs over total runs in that
+group (0 when no runs). Pre-case exit-3 errors with `--json` print `{"results":[]}`;
+exit-2 config errors print nothing to stdout.
+
+## Compare output
+
+`skillcheck compare <current> <baseline>` runs eval cases against two skill directories
+and uses a blind LLM judge to compare anonymous outputs without revealing version
+identity.
+
+- Eval manifest defaults to `<current>/evals/evals.json`; `--evals <file>` overrides it.
+  Same case/input schema as eval; `verify` fields are ignored and never executed.
+- Provider flags/env match eval, including `--judge-model` (env
+  `SKILLCHECK_LLM_JUDGE_MODEL`, default execution model); no cache.
+- Per case, current executes first then baseline, each with its own skill bundle and the
+  same user message. Deterministic assertions are evaluated per side (`passed` is true
+  when all assertions pass; vacuous true with none).
+- Blind judge labels are deterministic by case index: even index maps `A=current,
+  B=baseline`; odd index maps `A=baseline, B=current`. The mapping is never sent to the
+  judge. Judge user message is compact JSON `{"prompt","output_a","output_b"}` plus
+  `expected_output` when present, with no skill names/paths/version labels. Judge response
+  must be strict JSON `{"winner":"A"|"B"|"tie","reason":"...","evidence":"..."}` with
+  non-empty reason/evidence; winners map back to `current`/`baseline`/`tie`.
+- Exit codes: `0` comparison ran with no case errors (regardless of wins/ties), `2`
+  usage/config error, `3` prerequisite/input/provider/judge error.
+
+### Compare human output
+
+```text
+compare: current 1, baseline 0, ties 0
+  current extract-invoice: current output matches expected
+```
+
+```text
+compare: current 0, baseline 1, ties 0, errors 1
+  baseline edge-case: baseline handles malformed rows better
+  error broken: compare provider returned HTTP 500: oops
+```
+
+- Header: `compare: current <C>, baseline <B>, ties <T>` plus `, errors <E>` when errors > 0.
+- Per case: `  current|baseline|tie <id>: <reason>` or `  error <id>: <error>`.
+- `-q`/`--quiet` suppresses human stdout; color applies only to labels (`current`/`tie`
+  green, `baseline`/`error` red); JSON/help/version never colored.
+
+### Compare JSON output (`--json`)
+
+Exactly one JSON object plus newline:
+
+```json
+{
+  "current": "current-skill",
+  "baseline": "baseline-skill",
+  "cases": [
+    {
+      "id": "extract-invoice",
+      "current": {
+        "passed": true,
+        "output": "The total is 42.00",
+        "assertions": [{"type": "contains", "value": "42.00", "passed": true}],
+        "duration_ms": 10,
+        "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+      },
+      "baseline": {
+        "passed": false,
+        "output": "Unable to parse",
+        "assertions": [{"type": "contains", "value": "42.00", "passed": false}],
+        "duration_ms": 11,
+        "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+      },
+      "winner": "current",
+      "reason": "current output matches expected",
+      "evidence": "current includes 42.00",
+      "error": ""
+    }
+  ],
+  "summary": {"total_cases": 1, "current_wins": 1, "baseline_wins": 0, "ties": 0, "error_cases": 0}
+}
+```
+
+`cases` and side `assertions` are always arrays; `winner` is `current`, `baseline`,
+`tie`, or `""` on error. Pre-case exit-3 errors print the same shape with `cases: []`
+and zeroed summary; exit-2 errors print nothing to stdout.
+
+
 ## Non-goals
 
 - Judging skill effectiveness or subjective description quality beyond the spec,
   heuristic lint checks, lexical corpus checks, the review rubric, and the configured
   eval cases.
-- Eval caching, tool-using agent execution, or verification-script execution.
+- Eval caching, tool-using agent execution, verification scripts without
+  `--allow-verify-scripts`, or executing `verify` fields in `compare`.
 - Other LLM/embedding features, auto-fixing skills, remote registries, web docs.
 - License linting/validation (only `license-type` validation exists).
 - Recursive skill discovery, stdin validation, or direct `SKILL.md` file arguments.

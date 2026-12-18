@@ -43,6 +43,8 @@ var (
 	errMissingAuditPaths = errors.New("at least one skill directory path is required")
 	errReviewArgs        = errors.New("review requires exactly one skill directory path")
 	errEvalArgs          = errors.New("eval requires exactly one skill directory path")
+	errTriggerArgs       = errors.New("trigger requires exactly one skill directory path")
+	errCompareArgs       = errors.New("compare requires exactly two skill directory paths")
 )
 
 // Run executes the CLI with the given arguments and returns the process exit code.
@@ -106,6 +108,20 @@ func Run(args []string, opts Options) int {
 		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck eval --help' for more information.")
 		return 2
 	}
+	if errors.Is(err, errTriggerArgs) {
+		_, _ = fmt.Fprintln(opts.Stderr, "error: trigger requires exactly one skill directory path")
+		_, _ = fmt.Fprintln(opts.Stderr, "Usage:")
+		_, _ = fmt.Fprintln(opts.Stderr, "  skillcheck trigger <path>")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck trigger --help' for more information.")
+		return 2
+	}
+	if errors.Is(err, errCompareArgs) {
+		_, _ = fmt.Fprintln(opts.Stderr, "error: compare requires exactly two skill directory paths")
+		_, _ = fmt.Fprintln(opts.Stderr, "Usage:")
+		_, _ = fmt.Fprintln(opts.Stderr, "  skillcheck compare <current> <baseline>")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck compare --help' for more information.")
+		return 2
+	}
 	_, _ = fmt.Fprintf(opts.Stderr, "error: %v\n", err)
 	return 2
 }
@@ -113,13 +129,14 @@ func Run(args []string, opts Options) int {
 func newRoot(opts *Options) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "skillcheck",
-		Short: "Validate, lint, audit, review, and evaluate Agent Skills directories against the agentskills.io specification",
-		Long: `Validate, lint, audit, review, and evaluate Agent Skills directories against the agentskills.io specification.
+		Short: "Validate, lint, audit, review, evaluate, trigger-test, and compare Agent Skills directories against the agentskills.io specification",
+		Long: `Validate, lint, audit, review, evaluate, trigger-test, and compare Agent Skills directories against the agentskills.io specification.
 
 Validate checks required SKILL.md frontmatter, naming rules, optional fields, and
 selected recommendations (warnings). Lint runs separate advisory heuristic checks.
 Audit compares multiple skills for corpus-level hygiene issues. Review runs an
-opt-in LLM-assisted rubric review. Eval runs single-run LLM behavioral cases.
+opt-in LLM-assisted rubric review. Eval runs LLM behavioral cases. Trigger tests
+skill activation from name and description. Compare blind-judges two skill versions.
 Reports are written to stdout; usage errors to stderr.
 
 Documentation and issues: ` + docsURL,
@@ -128,7 +145,9 @@ Documentation and issues: ` + docsURL,
   skillcheck lint --strict ./my-skill
   skillcheck audit ./skills-a ./skills-b
   skillcheck review --base-url http://localhost:11434/v1 --model llama3 ./my-skill
-  skillcheck eval --base-url http://localhost:11434/v1 --model llama3 ./my-skill`,
+  skillcheck eval --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+  skillcheck trigger --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+  skillcheck compare --base-url http://localhost:11434/v1 --model llama3 ./current-skill ./baseline-skill`,
 		Version:                    Version,
 		SilenceErrors:              true,
 		SilenceUsage:               true,
@@ -156,7 +175,7 @@ Documentation and issues: ` + docsURL,
 	root.PersistentFlags().Bool("json", false, "Output machine-readable JSON")
 	root.PersistentFlags().BoolP("quiet", "q", false, "Suppress human-readable stdout output")
 	root.PersistentFlags().Bool("no-color", false, "Disable color output")
-	root.AddCommand(newValidateCmd(opts), newLintCmd(opts), newAuditCmd(opts), newReviewCmd(opts), newEvalCmd(opts))
+	root.AddCommand(newValidateCmd(opts), newLintCmd(opts), newAuditCmd(opts), newReviewCmd(opts), newEvalCmd(opts), newTriggerCmd(opts), newCompareCmd(opts))
 	return root
 }
 
@@ -324,7 +343,8 @@ Documentation and issues: ` + docsURL,
 			runs, _ := cmd.Flags().GetInt("runs")
 			passThreshold, _ := cmd.Flags().GetFloat64("pass-threshold")
 			paired, _ := cmd.Flags().GetBool("paired")
-			return runEval(args[0], opts, jsonOut, quiet, noColor, evalsPath, baseURL, model, judgeModel, apiKeyFile, timeout, runs, passThreshold, paired)
+			allowVerifyScripts, _ := cmd.Flags().GetBool("allow-verify-scripts")
+			return runEval(args[0], opts, jsonOut, quiet, noColor, evalsPath, baseURL, model, judgeModel, apiKeyFile, timeout, runs, passThreshold, paired, allowVerifyScripts)
 		},
 	}
 	cmd.Flags().String("evals", "", "Path to eval manifest JSON (default <path>/evals/evals.json)")
@@ -336,10 +356,11 @@ Documentation and issues: ` + docsURL,
 	cmd.Flags().Int("runs", 1, "Number of runs per eval case")
 	cmd.Flags().Float64("pass-threshold", 1.0, "Case pass rate threshold (0 < T <= 1)")
 	cmd.Flags().Bool("paired", false, "Run each case with and without the skill bundle")
+	cmd.Flags().Bool("allow-verify-scripts", false, "Allow executing case verify argv commands")
 	return cmd
 }
 
-func runEval(pathArg string, opts *Options, jsonOut, quiet, noColor bool, evalsPath, baseURL, model, judgeModel, apiKeyFile string, timeout time.Duration, runs int, passThreshold float64, paired bool) error {
+func runEval(pathArg string, opts *Options, jsonOut, quiet, noColor bool, evalsPath, baseURL, model, judgeModel, apiKeyFile string, timeout time.Duration, runs int, passThreshold float64, paired, allowVerifyScripts bool) error {
 	if baseURL == "" {
 		baseURL = opts.Getenv("SKILLCHECK_LLM_BASE_URL")
 	}
@@ -393,19 +414,23 @@ func runEval(pathArg string, opts *Options, jsonOut, quiet, noColor bool, evalsP
 	}
 
 	res := skill.Eval(pathArg, skill.EvalOptions{
-		BaseURL:       baseURL,
-		Model:         model,
-		JudgeModel:    judgeModel,
-		APIKey:        apiKey,
-		Timeout:       timeout,
-		EvalsPath:     evalsPath,
-		Runs:          runs,
-		PassThreshold: passThreshold,
-		Paired:        paired,
+		BaseURL:            baseURL,
+		Model:              model,
+		JudgeModel:         judgeModel,
+		APIKey:             apiKey,
+		Timeout:            timeout,
+		EvalsPath:          evalsPath,
+		Runs:               runs,
+		PassThreshold:      passThreshold,
+		Paired:             paired,
+		AllowVerifyScripts: allowVerifyScripts,
 	})
 	extended := runs > 1 || paired
 	if res.Error != "" {
 		_, _ = fmt.Fprintf(opts.Stderr, "error: %s\n", res.Error)
+		if res.ConfigError {
+			return &exitError{code: 2}
+		}
 		if jsonOut {
 			writeEvalJSON(opts.Stdout, nil, extended)
 		}
@@ -433,6 +458,272 @@ func runEval(pathArg string, opts *Options, jsonOut, quiet, noColor bool, evalsP
 	}
 	if hasFailure {
 		return &exitError{code: 1}
+	}
+	return nil
+}
+
+func newTriggerCmd(opts *Options) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "trigger <path>",
+		Short: "Evaluate skill activation from name and description",
+		Long: `Evaluate whether a model activates a skill from its name and description for labeled queries.
+
+Trigger cases are read from evals/triggers.json inside the skill directory by default,
+or from --evals. Each case runs --runs times and is scored as positive (should_trigger
+true, passes when trigger rate >= threshold) or negative (should_trigger false, passes
+when trigger rate < threshold).
+
+Environment fallbacks:
+  SKILLCHECK_LLM_BASE_URL   provider base URL
+  SKILLCHECK_LLM_MODEL      model name
+  SKILLCHECK_LLM_API_KEY    API key (prefer --api-key-file)
+
+Exit codes:
+  0  all trigger cases passed
+  1  at least one case failed and no case errors occurred
+  2  usage/configuration error
+  3  input/provider/schema error (precedence over case failures)
+
+Documentation and issues: ` + docsURL,
+		Example: `  skillcheck trigger --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+  skillcheck trigger --runs 3 --pass-threshold 0.5 --json --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+  skillcheck trigger --evals ./custom-triggers.json --base-url https://api.example.com/v1 --model model ./my-skill`,
+		SilenceErrors: true,
+		SilenceUsage:  true,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) != 1 {
+				return errTriggerArgs
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			jsonOut, _ := cmd.Flags().GetBool("json")
+			quiet, _ := cmd.Flags().GetBool("quiet")
+			noColor, _ := cmd.Flags().GetBool("no-color")
+			evalsPath, _ := cmd.Flags().GetString("evals")
+			baseURL, _ := cmd.Flags().GetString("base-url")
+			model, _ := cmd.Flags().GetString("model")
+			apiKeyFile, _ := cmd.Flags().GetString("api-key-file")
+			timeout, _ := cmd.Flags().GetDuration("timeout")
+			runs, _ := cmd.Flags().GetInt("runs")
+			passThreshold, _ := cmd.Flags().GetFloat64("pass-threshold")
+			return runTrigger(args[0], opts, jsonOut, quiet, noColor, evalsPath, baseURL, model, apiKeyFile, timeout, runs, passThreshold)
+		},
+	}
+	cmd.Flags().String("evals", "", "Path to trigger manifest JSON (default <path>/evals/triggers.json)")
+	cmd.Flags().String("base-url", "", "OpenAI-compatible provider base URL")
+	cmd.Flags().String("model", "", "Model name")
+	cmd.Flags().String("api-key-file", "", "File containing the provider API key")
+	cmd.Flags().Duration("timeout", 60*time.Second, "Provider request timeout")
+	cmd.Flags().Int("runs", 1, "Number of runs per trigger case")
+	cmd.Flags().Float64("pass-threshold", 0.5, "Trigger rate threshold (0 < T <= 1)")
+	return cmd
+}
+
+func runTrigger(pathArg string, opts *Options, jsonOut, quiet, noColor bool, evalsPath, baseURL, model, apiKeyFile string, timeout time.Duration, runs int, passThreshold float64) error {
+	if baseURL == "" {
+		baseURL = opts.Getenv("SKILLCHECK_LLM_BASE_URL")
+	}
+	if model == "" {
+		model = opts.Getenv("SKILLCHECK_LLM_MODEL")
+	}
+	if timeout <= 0 {
+		_, _ = fmt.Fprintln(opts.Stderr, "error: --timeout must be greater than zero")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck trigger --help' for more information.")
+		return &exitError{code: 2}
+	}
+	if runs < 1 {
+		_, _ = fmt.Fprintln(opts.Stderr, "error: --runs must be at least 1")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck trigger --help' for more information.")
+		return &exitError{code: 2}
+	}
+	if !(passThreshold > 0 && passThreshold <= 1) {
+		_, _ = fmt.Fprintln(opts.Stderr, "error: --pass-threshold must be greater than 0 and at most 1")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck trigger --help' for more information.")
+		return &exitError{code: 2}
+	}
+	apiKey := opts.Getenv("SKILLCHECK_LLM_API_KEY")
+	if apiKeyFile != "" {
+		data, err := os.ReadFile(apiKeyFile)
+		if err != nil {
+			_, _ = fmt.Fprintf(opts.Stderr, "error: cannot read API key file %s: %v\n", apiKeyFile, err)
+			if jsonOut {
+				writeTriggerJSON(opts.Stdout, nil)
+			}
+			return &exitError{code: 3}
+		}
+		apiKey = strings.TrimSpace(string(data))
+	}
+	if strings.TrimSpace(baseURL) == "" || strings.TrimSpace(model) == "" {
+		if strings.TrimSpace(baseURL) == "" {
+			_, _ = fmt.Fprintln(opts.Stderr, "error: trigger requires a base URL (--base-url or SKILLCHECK_LLM_BASE_URL)")
+		}
+		if strings.TrimSpace(model) == "" {
+			_, _ = fmt.Fprintln(opts.Stderr, "error: trigger requires a model (--model or SKILLCHECK_LLM_MODEL)")
+		}
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck trigger --help' for more information.")
+		return &exitError{code: 2}
+	}
+
+	res := skill.Trigger(pathArg, skill.TriggerOptions{
+		BaseURL:       baseURL,
+		Model:         model,
+		APIKey:        apiKey,
+		Timeout:       timeout,
+		EvalsPath:     evalsPath,
+		Runs:          runs,
+		PassThreshold: passThreshold,
+	})
+	if res.Error != "" {
+		_, _ = fmt.Fprintf(opts.Stderr, "error: %s\n", res.Error)
+		if jsonOut {
+			writeTriggerJSON(opts.Stdout, nil)
+		}
+		return &exitError{code: 3}
+	}
+	if jsonOut {
+		writeTriggerJSON(opts.Stdout, []skill.TriggerResult{res})
+	} else if !quiet {
+		writeTriggerHuman(opts.Stdout, res, colorEnabled(opts, noColor))
+	}
+	hasCaseError := false
+	hasFailure := false
+	for _, c := range res.Cases {
+		if c.Error != "" {
+			hasCaseError = true
+		}
+		if !c.Passed {
+			hasFailure = true
+		}
+	}
+	if hasCaseError {
+		return &exitError{code: 3}
+	}
+	if hasFailure {
+		return &exitError{code: 1}
+	}
+	return nil
+}
+
+func newCompareCmd(opts *Options) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "compare <current> <baseline>",
+		Short: "Blindly compare two skill versions using eval cases",
+		Long: `Compare two Agent Skills directories using eval cases and a blind LLM judge.
+
+Eval cases are read from evals/evals.json inside the current skill directory by
+default, or from --evals. Current and baseline execute in order, then an anonymous
+A/B judge selects a winner without seeing version identity; results are mapped back
+to current/baseline/tie.
+
+Environment fallbacks:
+  SKILLCHECK_LLM_BASE_URL       provider base URL
+  SKILLCHECK_LLM_MODEL          execution model name
+  SKILLCHECK_LLM_JUDGE_MODEL    judge model name (defaults to execution model)
+  SKILLCHECK_LLM_API_KEY        API key (prefer --api-key-file)
+
+Exit codes:
+  0  comparison ran without case errors
+  2  usage/configuration error
+  3  input/provider/judge error
+
+Documentation and issues: ` + docsURL,
+		Example: `  skillcheck compare --base-url http://localhost:11434/v1 --model llama3 ./current-skill ./baseline-skill
+  skillcheck compare --evals ./custom-evals.json --judge-model judge-model --json --base-url https://api.example.com/v1 --model exec-model ./current-skill ./baseline-skill`,
+		SilenceErrors: true,
+		SilenceUsage:  true,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) != 2 {
+				return errCompareArgs
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			jsonOut, _ := cmd.Flags().GetBool("json")
+			quiet, _ := cmd.Flags().GetBool("quiet")
+			noColor, _ := cmd.Flags().GetBool("no-color")
+			evalsPath, _ := cmd.Flags().GetString("evals")
+			baseURL, _ := cmd.Flags().GetString("base-url")
+			model, _ := cmd.Flags().GetString("model")
+			judgeModel, _ := cmd.Flags().GetString("judge-model")
+			apiKeyFile, _ := cmd.Flags().GetString("api-key-file")
+			timeout, _ := cmd.Flags().GetDuration("timeout")
+			return runCompare(args[0], args[1], opts, jsonOut, quiet, noColor, evalsPath, baseURL, model, judgeModel, apiKeyFile, timeout)
+		},
+	}
+	cmd.Flags().String("evals", "", "Path to eval manifest JSON (default <current>/evals/evals.json)")
+	cmd.Flags().String("base-url", "", "OpenAI-compatible provider base URL")
+	cmd.Flags().String("model", "", "Execution model name")
+	cmd.Flags().String("judge-model", "", "Judge model name (defaults to execution model)")
+	cmd.Flags().String("api-key-file", "", "File containing the provider API key")
+	cmd.Flags().Duration("timeout", 60*time.Second, "Provider request timeout")
+	return cmd
+}
+
+func runCompare(currentPath, baselinePath string, opts *Options, jsonOut, quiet, noColor bool, evalsPath, baseURL, model, judgeModel, apiKeyFile string, timeout time.Duration) error {
+	if baseURL == "" {
+		baseURL = opts.Getenv("SKILLCHECK_LLM_BASE_URL")
+	}
+	if model == "" {
+		model = opts.Getenv("SKILLCHECK_LLM_MODEL")
+	}
+	if judgeModel == "" {
+		judgeModel = opts.Getenv("SKILLCHECK_LLM_JUDGE_MODEL")
+	}
+	if timeout <= 0 {
+		_, _ = fmt.Fprintln(opts.Stderr, "error: --timeout must be greater than zero")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck compare --help' for more information.")
+		return &exitError{code: 2}
+	}
+	apiKey := opts.Getenv("SKILLCHECK_LLM_API_KEY")
+	if apiKeyFile != "" {
+		data, err := os.ReadFile(apiKeyFile)
+		if err != nil {
+			_, _ = fmt.Fprintf(opts.Stderr, "error: cannot read API key file %s: %v\n", apiKeyFile, err)
+			if jsonOut {
+				writeCompareEmptyJSON(opts.Stdout, currentPath, baselinePath)
+			}
+			return &exitError{code: 3}
+		}
+		apiKey = strings.TrimSpace(string(data))
+	}
+	if strings.TrimSpace(baseURL) == "" || strings.TrimSpace(model) == "" {
+		if strings.TrimSpace(baseURL) == "" {
+			_, _ = fmt.Fprintln(opts.Stderr, "error: compare requires a base URL (--base-url or SKILLCHECK_LLM_BASE_URL)")
+		}
+		if strings.TrimSpace(model) == "" {
+			_, _ = fmt.Fprintln(opts.Stderr, "error: compare requires a model (--model or SKILLCHECK_LLM_MODEL)")
+		}
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck compare --help' for more information.")
+		return &exitError{code: 2}
+	}
+	if strings.TrimSpace(judgeModel) == "" {
+		judgeModel = model
+	}
+	res := skill.Compare(currentPath, baselinePath, skill.CompareOptions{
+		BaseURL:    baseURL,
+		Model:      model,
+		JudgeModel: judgeModel,
+		APIKey:     apiKey,
+		Timeout:    timeout,
+		EvalsPath:  evalsPath,
+	})
+	if res.Error != "" {
+		_, _ = fmt.Fprintf(opts.Stderr, "error: %s\n", res.Error)
+		if jsonOut {
+			writeCompareEmptyJSON(opts.Stdout, currentPath, baselinePath)
+		}
+		return &exitError{code: 3}
+	}
+	if jsonOut {
+		writeCompareJSON(opts.Stdout, res)
+	} else if !quiet {
+		writeCompareHuman(opts.Stdout, res, colorEnabled(opts, noColor))
+	}
+	for _, c := range res.Cases {
+		if c.Error != "" {
+			return &exitError{code: 3}
+		}
 	}
 	return nil
 }
@@ -757,6 +1048,15 @@ type evalJSONUsage struct {
 	TotalTokens      int `json:"total_tokens"`
 }
 
+type evalJSONVerify struct {
+	Command  []string `json:"command"`
+	Passed   bool     `json:"passed"`
+	ExitCode int      `json:"exit_code"`
+	Stdout   string   `json:"stdout"`
+	Stderr   string   `json:"stderr"`
+	Error    string   `json:"error"`
+}
+
 type evalJSONRun struct {
 	Passed     bool                `json:"passed"`
 	Output     string              `json:"output"`
@@ -765,6 +1065,7 @@ type evalJSONRun struct {
 	Error      string              `json:"error"`
 	DurationMS int64               `json:"duration_ms"`
 	Usage      evalJSONUsage       `json:"usage"`
+	Verify     *evalJSONVerify     `json:"verify,omitempty"`
 }
 
 type evalJSONSide struct {
@@ -776,6 +1077,7 @@ type evalJSONSide struct {
 	Error      string              `json:"error"`
 	DurationMS int64               `json:"duration_ms"`
 	Usage      evalJSONUsage       `json:"usage"`
+	Verify     *evalJSONVerify     `json:"verify,omitempty"`
 	Runs       []evalJSONRun       `json:"runs"`
 }
 
@@ -795,6 +1097,7 @@ type evalJSONCase struct {
 	Error      string              `json:"error"`
 	DurationMS int64               `json:"duration_ms"`
 	Usage      evalJSONUsage       `json:"usage"`
+	Verify     *evalJSONVerify     `json:"verify,omitempty"`
 	PassRate   *float64            `json:"pass_rate,omitempty"`
 	Runs       *[]evalJSONRun      `json:"runs,omitempty"`
 	Paired     *evalJSONPaired     `json:"paired,omitempty"`
@@ -878,6 +1181,20 @@ func toEvalJSONJudge(judge *skill.EvalJudgeResult) *evalJSONJudge {
 	return &evalJSONJudge{Passed: judge.Passed, Reason: judge.Reason, Evidence: judge.Evidence}
 }
 
+func toEvalJSONVerify(verify *skill.EvalVerifyResult) *evalJSONVerify {
+	if verify == nil {
+		return nil
+	}
+	return &evalJSONVerify{
+		Command:  append([]string{}, verify.Command...),
+		Passed:   verify.Passed,
+		ExitCode: verify.ExitCode,
+		Stdout:   verify.Stdout,
+		Stderr:   verify.Stderr,
+		Error:    verify.Error,
+	}
+}
+
 func toEvalJSONRuns(runs []skill.EvalRunResult) []evalJSONRun {
 	out := make([]evalJSONRun, 0, len(runs))
 	for _, run := range runs {
@@ -889,6 +1206,7 @@ func toEvalJSONRuns(runs []skill.EvalRunResult) []evalJSONRun {
 			Error:      run.Error,
 			DurationMS: run.DurationMS,
 			Usage:      toEvalJSONUsage(run.Usage),
+			Verify:     toEvalJSONVerify(run.Verify),
 		})
 	}
 	return out
@@ -904,6 +1222,7 @@ func toEvalJSONSide(side skill.EvalSideResult) evalJSONSide {
 		Error:      side.Error,
 		DurationMS: side.DurationMS,
 		Usage:      toEvalJSONUsage(side.Usage),
+		Verify:     toEvalJSONVerify(side.Verify),
 		Runs:       toEvalJSONRuns(side.Runs),
 	}
 }
@@ -963,6 +1282,7 @@ func writeEvalJSON(w io.Writer, results []skill.EvalResult, extended bool) {
 				Error:      c.Error,
 				DurationMS: c.DurationMS,
 				Usage:      toEvalJSONUsage(c.Usage),
+				Verify:     toEvalJSONVerify(c.Verify),
 			}
 			if extended {
 				passRate := c.PassRate
@@ -1105,14 +1425,14 @@ func firstFailingRunReason(runs []skill.EvalRunResult) string {
 }
 
 func evalFailureReason(c skill.EvalCaseResult) string {
-	return evalFailureReasonFrom(c.Assertions, c.Judge)
+	return evalFailureReasonFrom(c.Assertions, c.Judge, c.Verify)
 }
 
 func evalRunFailureReason(run skill.EvalRunResult) string {
-	return evalFailureReasonFrom(run.Assertions, run.Judge)
+	return evalFailureReasonFrom(run.Assertions, run.Judge, run.Verify)
 }
 
-func evalFailureReasonFrom(assertions []skill.EvalAssertionResult, judge *skill.EvalJudgeResult) string {
+func evalFailureReasonFrom(assertions []skill.EvalAssertionResult, judge *skill.EvalJudgeResult, verify *skill.EvalVerifyResult) string {
 	parts := make([]string, 0, len(assertions)+1)
 	for _, a := range assertions {
 		if !a.Passed {
@@ -1122,7 +1442,300 @@ func evalFailureReasonFrom(assertions []skill.EvalAssertionResult, judge *skill.
 	if judge != nil && !judge.Passed {
 		parts = append(parts, "judge failed: "+judge.Reason)
 	}
+	if verify != nil && verify.Error == "" && !verify.Passed {
+		parts = append(parts, fmt.Sprintf("verify failed: exit code %d", verify.ExitCode))
+	}
 	return strings.Join(parts, "; ")
+}
+
+type triggerJSONRun struct {
+	Triggered  bool          `json:"triggered"`
+	Reason     string        `json:"reason"`
+	Error      string        `json:"error"`
+	DurationMS int64         `json:"duration_ms"`
+	Usage      evalJSONUsage `json:"usage"`
+}
+
+type triggerJSONCase struct {
+	ID            string           `json:"id"`
+	ShouldTrigger bool             `json:"should_trigger"`
+	Split         string           `json:"split"`
+	Passed        bool             `json:"passed"`
+	TriggerRate   float64          `json:"trigger_rate"`
+	Error         string           `json:"error"`
+	Runs          []triggerJSONRun `json:"runs"`
+}
+
+type triggerJSONSplit struct {
+	Split         string  `json:"split"`
+	Cases         int     `json:"cases"`
+	Passed        int     `json:"passed"`
+	Runs          int     `json:"runs"`
+	TriggeredRuns int     `json:"triggered_runs"`
+	TriggerRate   float64 `json:"trigger_rate"`
+}
+
+type triggerJSONSummary struct {
+	TotalCases          int                `json:"total_cases"`
+	PassedCases         int                `json:"passed_cases"`
+	FailedCases         int                `json:"failed_cases"`
+	ErrorCases          int                `json:"error_cases"`
+	TotalRuns           int                `json:"total_runs"`
+	TriggeredRuns       int                `json:"triggered_runs"`
+	ErrorRuns           int                `json:"error_runs"`
+	PositiveCases       int                `json:"positive_cases"`
+	PositivePassed      int                `json:"positive_passed"`
+	PositiveTriggerRate float64            `json:"positive_trigger_rate"`
+	NegativeCases       int                `json:"negative_cases"`
+	NegativePassed      int                `json:"negative_passed"`
+	NegativeTriggerRate float64            `json:"negative_trigger_rate"`
+	Splits              []triggerJSONSplit `json:"splits"`
+}
+
+type triggerJSONResult struct {
+	Path    string             `json:"path"`
+	Cases   []triggerJSONCase  `json:"cases"`
+	Summary triggerJSONSummary `json:"summary"`
+}
+
+type triggerJSONDocument struct {
+	Results []triggerJSONResult `json:"results"`
+}
+
+func writeTriggerJSON(w io.Writer, results []skill.TriggerResult) {
+	doc := triggerJSONDocument{Results: make([]triggerJSONResult, 0, len(results))}
+	for _, res := range results {
+		jr := triggerJSONResult{
+			Path:  res.Path,
+			Cases: make([]triggerJSONCase, 0, len(res.Cases)),
+		}
+		for _, c := range res.Cases {
+			jc := triggerJSONCase{
+				ID:            c.ID,
+				ShouldTrigger: c.ShouldTrigger,
+				Split:         c.Split,
+				Passed:        c.Passed,
+				TriggerRate:   c.TriggerRate,
+				Error:         c.Error,
+				Runs:          make([]triggerJSONRun, 0, len(c.Runs)),
+			}
+			for _, run := range c.Runs {
+				jc.Runs = append(jc.Runs, triggerJSONRun{
+					Triggered:  run.Triggered,
+					Reason:     run.Reason,
+					Error:      run.Error,
+					DurationMS: run.DurationMS,
+					Usage:      toEvalJSONUsage(run.Usage),
+				})
+			}
+			jr.Cases = append(jr.Cases, jc)
+		}
+		summary := res.Summary
+		jr.Summary = triggerJSONSummary{
+			TotalCases:          summary.TotalCases,
+			PassedCases:         summary.PassedCases,
+			FailedCases:         summary.FailedCases,
+			ErrorCases:          summary.ErrorCases,
+			TotalRuns:           summary.TotalRuns,
+			TriggeredRuns:       summary.TriggeredRuns,
+			ErrorRuns:           summary.ErrorRuns,
+			PositiveCases:       summary.PositiveCases,
+			PositivePassed:      summary.PositivePassed,
+			PositiveTriggerRate: summary.PositiveTriggerRate,
+			NegativeCases:       summary.NegativeCases,
+			NegativePassed:      summary.NegativePassed,
+			NegativeTriggerRate: summary.NegativeTriggerRate,
+			Splits:              make([]triggerJSONSplit, 0, len(summary.Splits)),
+		}
+		for _, split := range summary.Splits {
+			jr.Summary.Splits = append(jr.Summary.Splits, triggerJSONSplit{
+				Split:         split.Split,
+				Cases:         split.Cases,
+				Passed:        split.Passed,
+				Runs:          split.Runs,
+				TriggeredRuns: split.TriggeredRuns,
+				TriggerRate:   split.TriggerRate,
+			})
+		}
+		doc.Results = append(doc.Results, jr)
+	}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		return
+	}
+	_, _ = fmt.Fprintln(w, string(data))
+}
+
+func writeTriggerHuman(w io.Writer, res skill.TriggerResult, color bool) {
+	passed := 0
+	for _, c := range res.Cases {
+		if c.Passed && c.Error == "" {
+			passed++
+		}
+	}
+	if passed == len(res.Cases) {
+		label := "ok"
+		if color {
+			label = "\x1b[32mok\x1b[0m"
+		}
+		_, _ = fmt.Fprintf(w, "trigger: %s\n", label)
+	} else {
+		_, _ = fmt.Fprintf(w, "trigger: %d/%d cases passed\n", passed, len(res.Cases))
+	}
+	for _, c := range res.Cases {
+		if c.Error != "" {
+			label := "error"
+			if color {
+				label = "\x1b[31m" + label + "\x1b[0m"
+			}
+			_, _ = fmt.Fprintf(w, "  %s %s: %s\n", label, c.ID, c.Error)
+			continue
+		}
+		label := "pass"
+		if !c.Passed {
+			label = "fail"
+		}
+		if color {
+			if c.Passed {
+				label = "\x1b[32m" + label + "\x1b[0m"
+			} else {
+				label = "\x1b[31m" + label + "\x1b[0m"
+			}
+		}
+		kind := "negative"
+		if c.ShouldTrigger {
+			kind = "positive"
+		}
+		split := ""
+		if c.Split != "" {
+			split = ", " + c.Split
+		}
+		_, _ = fmt.Fprintf(w, "  %s %s (%d/%d triggered, %s%s)\n", label, c.ID, countTriggeredRuns(c.Runs), len(c.Runs), kind, split)
+	}
+}
+
+func countTriggeredRuns(runs []skill.TriggerRunResult) int {
+	triggered := 0
+	for _, run := range runs {
+		if run.Triggered {
+			triggered++
+		}
+	}
+	return triggered
+}
+
+type compareJSONSide struct {
+	Passed     bool                `json:"passed"`
+	Output     string              `json:"output"`
+	Assertions []evalJSONAssertion `json:"assertions"`
+	DurationMS int64               `json:"duration_ms"`
+	Usage      evalJSONUsage       `json:"usage"`
+}
+
+type compareJSONCase struct {
+	ID       string          `json:"id"`
+	Current  compareJSONSide `json:"current"`
+	Baseline compareJSONSide `json:"baseline"`
+	Winner   string          `json:"winner"`
+	Reason   string          `json:"reason"`
+	Evidence string          `json:"evidence"`
+	Error    string          `json:"error"`
+}
+
+type compareJSONSummary struct {
+	TotalCases   int `json:"total_cases"`
+	CurrentWins  int `json:"current_wins"`
+	BaselineWins int `json:"baseline_wins"`
+	Ties         int `json:"ties"`
+	ErrorCases   int `json:"error_cases"`
+}
+
+type compareJSONDocument struct {
+	Current  string             `json:"current"`
+	Baseline string             `json:"baseline"`
+	Cases    []compareJSONCase  `json:"cases"`
+	Summary  compareJSONSummary `json:"summary"`
+}
+
+func toCompareJSONSide(side skill.CompareSideResult) compareJSONSide {
+	return compareJSONSide{
+		Passed:     side.Passed,
+		Output:     side.Output,
+		Assertions: toEvalJSONAssertions(side.Assertions),
+		DurationMS: side.DurationMS,
+		Usage:      toEvalJSONUsage(side.Usage),
+	}
+}
+
+func writeCompareEmptyJSON(w io.Writer, currentPath, baselinePath string) {
+	doc := compareJSONDocument{
+		Current:  currentPath,
+		Baseline: baselinePath,
+		Cases:    make([]compareJSONCase, 0),
+	}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		return
+	}
+	_, _ = fmt.Fprintln(w, string(data))
+}
+
+func writeCompareJSON(w io.Writer, res skill.CompareResult) {
+	doc := compareJSONDocument{
+		Current:  res.Current,
+		Baseline: res.Baseline,
+		Cases:    make([]compareJSONCase, 0, len(res.Cases)),
+		Summary: compareJSONSummary{
+			TotalCases:   res.Summary.TotalCases,
+			CurrentWins:  res.Summary.CurrentWins,
+			BaselineWins: res.Summary.BaselineWins,
+			Ties:         res.Summary.Ties,
+			ErrorCases:   res.Summary.ErrorCases,
+		},
+	}
+	for _, c := range res.Cases {
+		doc.Cases = append(doc.Cases, compareJSONCase{
+			ID:       c.ID,
+			Current:  toCompareJSONSide(c.Current),
+			Baseline: toCompareJSONSide(c.Baseline),
+			Winner:   c.Winner,
+			Reason:   c.Reason,
+			Evidence: c.Evidence,
+			Error:    c.Error,
+		})
+	}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		return
+	}
+	_, _ = fmt.Fprintln(w, string(data))
+}
+
+func writeCompareHuman(w io.Writer, res skill.CompareResult, color bool) {
+	header := fmt.Sprintf("compare: current %d, baseline %d, ties %d", res.Summary.CurrentWins, res.Summary.BaselineWins, res.Summary.Ties)
+	if res.Summary.ErrorCases > 0 {
+		header += fmt.Sprintf(", errors %d", res.Summary.ErrorCases)
+	}
+	_, _ = fmt.Fprintln(w, header)
+	for _, c := range res.Cases {
+		if c.Error != "" {
+			label := "error"
+			if color {
+				label = "\x1b[31m" + label + "\x1b[0m"
+			}
+			_, _ = fmt.Fprintf(w, "  %s %s: %s\n", label, c.ID, c.Error)
+			continue
+		}
+		label := c.Winner
+		if color {
+			if c.Winner == "baseline" {
+				label = "\x1b[31m" + label + "\x1b[0m"
+			} else {
+				label = "\x1b[32m" + label + "\x1b[0m"
+			}
+		}
+		_, _ = fmt.Fprintf(w, "  %s %s: %s\n", label, c.ID, c.Reason)
+	}
 }
 
 func writeReviewJSON(w io.Writer, results []skill.ReviewResult) {
@@ -1316,7 +1929,7 @@ func writeHuman(w io.Writer, results []skill.Result, color bool) {
 }
 
 func printConciseHelp(w io.Writer) {
-	_, _ = fmt.Fprint(w, `skillcheck validates, lints, audits, reviews, and evaluates Agent Skills directories against the agentskills.io specification.
+	_, _ = fmt.Fprint(w, `skillcheck validates, lints, audits, reviews, evaluates, trigger-tests, and compares Agent Skills directories against the agentskills.io specification.
 
 Usage:
   skillcheck validate <path>...
@@ -1324,6 +1937,8 @@ Usage:
   skillcheck audit <path>...
   skillcheck review <path>
   skillcheck eval <path>
+  skillcheck trigger <path>
+  skillcheck compare <current> <baseline>
 
 Examples:
   skillcheck validate ./my-skill
@@ -1331,6 +1946,8 @@ Examples:
   skillcheck audit ./skill-a ./skill-b
   skillcheck review --base-url http://localhost:11434/v1 --model llama3 ./my-skill
   skillcheck eval --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+  skillcheck trigger --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+  skillcheck compare --base-url http://localhost:11434/v1 --model llama3 ./current-skill ./baseline-skill
 
 Flags:
   --json        Output machine-readable JSON

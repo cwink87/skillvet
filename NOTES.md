@@ -37,9 +37,9 @@ Goal: implement all three phases while keeping `validate` deterministic and spec
 
 ### Phase 3 — description and workflow optimization
 
-- [ ] **Trigger evaluation**: add `skillcheck trigger` command or `eval --trigger` mode with labeled cases (`query`, `should_trigger`, optional `split: train|validation`), near-miss negatives, `--runs N`, trigger rates, and pass threshold.
-- [ ] **Optional verification scripts**: explicit opt-in for case-level verification commands (e.g. `--allow-verify-scripts` or manifest field); document security risks and keep default no-script-execution behavior.
-- [ ] **Comparison/blind judging**: compare skill versions without leaking version identity to the judge.
+- [x] **Trigger evaluation**: add `skillcheck trigger` command or `eval --trigger` mode with labeled cases (`query`, `should_trigger`, optional `split: train|validation`), near-miss negatives, `--runs N`, trigger rates, and pass threshold.
+- [x] **Optional verification scripts**: explicit opt-in for case-level verification commands (e.g. `--allow-verify-scripts` or manifest field); document security risks and keep default no-script-execution behavior.
+- [x] **Comparison/blind judging**: compare skill versions without leaking version identity to the judge.
 
 ### Guardrails / non-goals
 

@@ -2,7 +2,7 @@
 
 **Scope:** `skillcheck` validates Agent Skills directories against the complete `agentskills.io` specification (hard requirements = errors; selected recommendations = warnings), provides a separate advisory heuristic lint layer via `skillcheck lint`, provides corpus-level checks via `skillcheck audit`, provides opt-in LLM-assisted rubric review via `skillcheck review`, provides single-run LLM behavioral evaluation via `skillcheck eval`, and exposes a clig.dev-compliant CLI.
 
-**Non-goals:** auto-fix, license linting, embeddings, remote registries, web documentation, recursive skill discovery, stdin input, direct `SKILL.md` file arguments, interactive prompts, progress UI, tool-using agent execution, paired with/without-skill eval runs, repeated eval trials, and eval caching. `validate`, `lint`, and `audit` perform no network access.
+**Non-goals:** auto-fix, license linting, embeddings, remote registries, web documentation, recursive skill discovery, stdin input, direct `SKILL.md` file arguments, interactive prompts, progress UI, tool-using agent execution, eval caching, and verification scripts without explicit opt-in. `validate`, `lint`, and `audit` perform no network access.
 
 ## Functional requirements
 
@@ -499,7 +499,8 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
   - `prompt`: required non-empty string (not whitespace-only).
   - `expected_output`: optional; if present must be a non-empty string (not whitespace-only).
   - `assertions`: optional array of objects with `type` in `contains`, `not_contains`, `regex`, `exact` and non-empty string `value`. `regex` values must compile with Go's regexp syntax. Unknown assertion fields are errors.
-  - `input_files`: optional array of non-empty relative path strings. Unknown case fields are errors.
+  - `input_files`: optional array of non-empty relative path strings.
+  - `verify`: optional non-empty array of non-empty argv strings (see X1). Unknown case fields are errors.
   - At least one grading criterion is required: non-empty `assertions` or present `expected_output`.
 - E2.3 Assertion and input-file arrays preserve manifest order. Cases execute sequentially in manifest order.
 - E2.4 Schema errors identify the case index/id and field where applicable.
@@ -644,6 +645,192 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 - E11.3 Counts: for each run in with-skill and (when paired) without-skill configurations, if the assertion result at `index` exists, increment `passed` or `failed`; if the run errored before evaluating that assertion (or no runs executed), increment `errors` for the run/attempt when a run exists; no runs yields zero counts.
 - E11.4 Status: `unverifiable` if `passed == 0 && failed == 0`; else `always_pass` if `passed > 0 && failed == 0 && errors == 0`; else `always_fail` if `failed > 0 && passed == 0 && errors == 0`; else `mixed`.
 - E11.5 Extended JSON includes top-level `assertion_hygiene` (array, `[]` when no assertions) and `summary` (object). Extended human output includes the E8.7 hygiene summary line when assertions exist. Default single-run output omits both.
+
+
+## Trigger evaluation layer (`skillcheck trigger`)
+
+`skillcheck trigger` is a separate command that measures whether a model activates a skill from its metadata (`name` + `description`) for labeled queries. It does not read the skill body, references, or scripts and does not call `eval`.
+
+### T1 — Inputs and manifest
+
+- T1.1 `skillcheck trigger <path>` accepts exactly one skill directory path. Missing/extra arguments are usage errors (exit `2`).
+- T1.2 The path must exist, be a directory, contain a readable `SKILL.md`, and have parseable frontmatter framing/YAML mapping (same parser as `validate`). Field-level validation errors do not block trigger evaluation; `name` and `description` string values are used when present, otherwise empty strings.
+- T1.3 Trigger manifest path: `<skillDir>/evals/triggers.json` by default. `--evals <file>` overrides it; a relative override resolves against the process working directory.
+- T1.4 Manifest must be a readable regular UTF-8 JSON file. Parse/schema errors abort before any provider call, print `error: <message>` to stderr, and exit `3` (precedence over case failures). With `--json`, stdout is `{"results":[]}` plus newline; human stdout is empty.
+- T1.5 Manifest schema: top-level object with required non-empty `cases` array; unknown top-level/case fields are errors. Each case has:
+  - `id`: required non-empty string (not whitespace-only), unique within the manifest;
+  - `query`: required non-empty string;
+  - `should_trigger`: required boolean (`true`/`false`; missing/null/non-bool is an error);
+  - `split`: optional string, exactly `train` or `validation`.
+- T1.6 Cases preserve manifest order and execute sequentially.
+
+### T2 — Provider request and response
+
+- T2.1 Provider configuration matches eval: `--base-url`, `--model`, `--api-key-file`, `--timeout` and env fallbacks (`SKILLCHECK_LLM_BASE_URL`, `SKILLCHECK_LLM_MODEL`, `SKILLCHECK_LLM_API_KEY`). There is no `--judge-model`, no `--paired`, no cache, and no network unless configured. Flags override env; secrets are never flags.
+- T2.2 `--runs N` (default `1`, integer `>= 1`) and `--pass-threshold T` (default `0.5`, `0 < T <= 1`) apply to trigger evaluation. Invalid values are usage errors (stderr, stdout empty, exit `2`).
+- T2.3 Each case runs `N` times sequentially. Each run sends a `POST` to the normalized `/chat/completions` endpoint with `temperature: 0`, optional bearer auth, and two messages:
+  - system: instruct the model to decide whether the provided skill should be used for the query using only the name and description, and return only strict JSON `{"trigger":true|false,"reason":"..."}` with no markdown fences;
+  - user: compact JSON `{"name":"...","description":"...","query":"..."}`. The request must not include the skill body, references, scripts, or absolute paths.
+- T2.4 Response content must be strict JSON object with required boolean `trigger` and non-empty string `reason`; unknown extra fields are ignored. Invalid JSON/schema/provider failure (network, timeout, non-2xx, bad envelope, empty content) is a run error.
+- T2.5 A case's `trigger_rate` is triggered runs divided by `N` (0 when no runs executed).
+
+### T3 — Scoring, errors, and exit codes
+
+- T3.1 A case passes iff it has no error, `N` runs executed, and:
+  - `should_trigger: true`: `trigger_rate >= T`;
+  - `should_trigger: false`: `trigger_rate < T`.
+- T3.2 Any run error makes the case fail with `error` equal to the first non-empty run error; remaining runs/cases continue. Overall exit `3` takes precedence over `1`.
+- T3.3 Exit codes: `0` all cases pass, `1` at least one case fails with no errors, `2` usage/configuration error, `3` prerequisite/input/provider/schema error; help/version exit `0`.
+
+### T4 — Trigger output
+
+- T4.1 `--json` writes one JSON object plus newline:
+  ```json
+  {
+    "results": [
+      {
+        "path": "my-skill",
+        "cases": [
+          {
+            "id": "pdf-invoice",
+            "should_trigger": true,
+            "split": "train",
+            "passed": true,
+            "trigger_rate": 1.0,
+            "error": "",
+            "runs": [
+              {
+                "triggered": true,
+                "reason": "matches PDF extraction",
+                "error": "",
+                "duration_ms": 12,
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+              }
+            ]
+          }
+        ],
+        "summary": {
+          "total_cases": 1,
+          "passed_cases": 1,
+          "failed_cases": 0,
+          "error_cases": 0,
+          "total_runs": 1,
+          "triggered_runs": 1,
+          "error_runs": 0,
+          "positive_cases": 1,
+          "positive_passed": 1,
+          "positive_trigger_rate": 1.0,
+          "negative_cases": 0,
+          "negative_passed": 0,
+          "negative_trigger_rate": 0.0,
+          "splits": [
+            {"split": "train", "cases": 1, "passed": 1, "runs": 1, "triggered_runs": 1, "trigger_rate": 1.0}
+          ]
+        }
+      }
+    ]
+  }
+  ```
+  `results`, `cases`, `runs`, and `splits` are always arrays (`[]` when empty). `split` is `""` when absent. `splits` includes only splits with at least one case in order `train`, `validation`, `unsplit` (unsplit cases have `split: ""`). Positive/negative trigger rates are triggered runs over total runs in that group (0 when no runs); `triggered_runs` counts triggered runs across all cases.
+- T4.2 Human output:
+  - all pass: `trigger: ok`; otherwise `trigger: <passed>/<total> cases passed`;
+  - per case in manifest order: `  pass <id> (<triggered>/<runs> triggered, <positive|negative>[, <split>])`, `  fail <id> (<triggered>/<runs> triggered, <positive|negative>[, <split>])`, or `  error <id>: <error>`;
+  - `-q`/`--quiet` suppresses human stdout; color applies only to labels (`ok`/`pass` green; `fail`/`error` red); JSON/help/version never colored.
+- T4.3 Help/version never call the provider. `trigger --help`, `trigger -h`, and `help trigger` include usage, examples, flags (`--evals`, `--base-url`, `--model`, `--api-key-file`, `--timeout`, `--runs`, `--pass-threshold`, `--json`, `-q/--quiet`, `--no-color`, `-h/--help`), env vars, exit codes, and support URL. Root/concise help list `trigger`; local flags and path are order-independent after `trigger`; `--` terminates flag parsing.
+
+## Optional verification scripts (eval extension)
+
+### X1 — Manifest and opt-in
+
+- X1.1 Eval manifest cases may include optional `verify`: a non-empty array of non-empty strings representing an argv command. `null`, strings, empty arrays, and non-string/empty elements are schema errors. Unknown fields remain errors.
+- X1.2 `eval` accepts `--allow-verify-scripts` (local boolean, default `false`). If any case has `verify` and the flag is absent, eval aborts before any provider call with a stderr configuration error, stdout empty, and exit `2`. Help lists the flag; flags remain order-independent after `eval`.
+- X1.3 Without `verify` fields, eval behavior/output is unchanged and no process is executed.
+
+### X2 — Verification execution and results
+
+- X2.1 When allowed and configured, each run executes the case's `verify` argv after successful model execution and before the judge, without a shell (`exec.CommandContext` on argv), with working directory equal to the skill root, stdin equal to the raw model output, inherited environment plus `SKILLCHECK_CASE_ID=<case id>`, and timeout equal to `--timeout`.
+- X2.2 Stdout and stderr are captured up to 65,536 bytes each (UTF-8 rune-boundary truncation). Exit code `0` is a verification pass; any non-zero exit is a verification failure (not a run error) with `exit_code` set. Command start failure or timeout is a run error with `verify.error` non-empty and exit `3` precedence.
+- X2.3 Each run result may include `verify`:
+  ```json
+  {
+    "command": ["bash", "scripts/check.sh"],
+    "passed": true,
+    "exit_code": 0,
+    "stdout": "...",
+    "stderr": "...",
+    "error": ""
+  }
+  ```
+  The field is present when verification ran; it is omitted when not configured or when execution failed before verification. Case-level `verify` is the last run's verification result when present (omit when none).
+- X2.4 A run passes iff all assertions pass, verification passes when configured/run, and (when run) the judge passes. Failure reason includes `verify failed: exit code <N>` when verification exits non-zero. Verification runs for every repeat trial and both paired sides; assertion hygiene is unchanged.
+
+## Skill-version comparison layer (`skillcheck compare`)
+
+`skillcheck compare` runs eval cases against two skill directories and uses a blind LLM judge to compare anonymous outputs without revealing which version produced which output.
+
+### M1 — Inputs and manifest
+
+- M1.1 `skillcheck compare <current> <baseline>` accepts exactly two positional skill directory paths. Missing/extra arguments are usage errors (exit `2`).
+- M1.2 Both paths must exist, be directories, contain readable `SKILL.md`, and have parseable frontmatter framing/YAML mapping; field-level validation errors do not block comparison.
+- M1.3 Eval manifest path defaults to `<current>/evals/evals.json`; `--evals <file>` overrides it (relative to cwd). Manifest schema, input-file resolution/caps, and parse/schema error behavior are the same as E1/E2/E3. `verify` fields are not executed by `compare`.
+- M1.4 Compare is opt-in network-only like eval and never reads/writes a cache.
+
+### M2 — Provider configuration and flags
+
+- M2.1 Provider flags/env match eval including `--judge-model` (env `SKILLCHECK_LLM_JUDGE_MODEL`, default execution model), `--base-url`, `--model`, `--api-key-file`, `--timeout`, `--evals`, plus persistent `--json`, `-q/--quiet`, `--no-color`, `-h/--help`. Missing base URL/model exit `2`; unreadable API key file exit `3`; invalid timeout exit `2`.
+- M2.2 Help/version never call the provider. Compare help includes flags/env vars/exit codes/support URL; root/concise help list `compare`; local flags and both paths are order-independent after `compare`; `--` terminates flag parsing.
+
+### M3 — Execution and deterministic assertions
+
+- M3.1 Per case, input files and the user message are prepared once. Execute the current skill first, then the baseline skill, each with its own review bundle system message, the same user message, model, and timeout. Each side records `output`, `assertions` (evaluated against raw output; empty array when none), `passed` (true iff no error and all assertions pass; vacuous true with no assertions), `duration_ms`, and `usage`.
+- M3.2 Execution provider failure on either side is a case error (first non-empty error) and remaining cases continue; exit `3` takes precedence over other outcomes.
+
+### M4 — Blind judge
+
+- M4.1 After both sides execute successfully, run the blind judge using the judge model and same endpoint/key/timeout. Labels are deterministically anonymous by case index: even index (0-based) maps `A=current, B=baseline`; odd index maps `A=baseline, B=current`. The mapping is never sent to the judge.
+- M4.2 Judge system prompt instructs comparison of two anonymous outputs without assuming which version is better and return only strict JSON `{"winner":"A"|"B"|"tie","reason":"...","evidence":"..."}` with non-empty reason/evidence and no markdown fences. Judge user message is compact JSON `{"prompt":"...","output_a":"...","output_b":"..."}` plus `expected_output` when the case declares it; it must not include skill names, skill paths, or the words current/baseline as version labels.
+- M4.3 Judge response must be a JSON object with `winner` in `A|B|tie`, non-empty `reason`, and non-empty `evidence`; unknown extra fields are ignored. Invalid JSON/schema/provider failure is a case error.
+- M4.4 Map `A`/`B` back to `current`/`baseline` using M4.1; `tie` stays `tie`.
+
+### M5 — Output and exit codes
+
+- M5.1 `--json` writes one JSON object plus newline:
+  ```json
+  {
+    "current": "current-path",
+    "baseline": "baseline-path",
+    "cases": [
+      {
+        "id": "case",
+        "current": {
+          "passed": true,
+          "output": "...",
+          "assertions": [{"type": "contains", "value": "ok", "passed": true}],
+          "duration_ms": 10,
+          "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+        },
+        "baseline": {
+          "passed": false,
+          "output": "...",
+          "assertions": [{"type": "contains", "value": "ok", "passed": false}],
+          "duration_ms": 11,
+          "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+        },
+        "winner": "current",
+        "reason": "current output matches expected",
+        "evidence": "current includes 42.00",
+        "error": ""
+      }
+    ],
+    "summary": {"total_cases": 1, "current_wins": 1, "baseline_wins": 0, "ties": 0, "error_cases": 0}
+  }
+  ```
+  `cases`, side `assertions`, and arrays are always arrays; side `passed` is boolean; `winner` is `current`, `baseline`, `tie`, or `""` on error. Pre-case exit-3 errors print `{"current":"<path>","baseline":"<path>","cases":[],"summary":{"total_cases":0,"current_wins":0,"baseline_wins":0,"ties":0,"error_cases":0}}` with `--json`; exit-2 errors print nothing to stdout.
+- M5.2 Human output:
+  - header `compare: current <C>, baseline <B>, ties <T>` (append `, errors <E>` when E > 0);
+  - per case in manifest order: `  current <id>: <reason>`, `  baseline <id>: <reason>`, `  tie <id>: <reason>`, or `  error <id>: <error>`;
+  - `-q`/`--quiet` suppresses human stdout; color applies only to labels (`current`/`tie` green, `baseline` red, `error` red); JSON/help/version never colored.
+- M5.3 Exit codes: `0` comparison ran with no case errors (regardless of wins/ties); `2` usage/config error; `3` prerequisite/input/provider/judge error (precedence over everything). Help/version exit `0`.
 
 
 ## Behavioral obligations
@@ -796,9 +983,13 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 | AC55 | E10 | Paired eval: with-skill vs without-skill runs, no-skill system prompt, paired `without_skill` side, delta/gain/regression, paired pass/exit semantics, paired + runs. |
 | AC56 | E11 | Assertion hygiene: counts across runs/configs, statuses always_pass/always_fail/mixed/unverifiable, manifest/assertion order, extended JSON/human output, default output unchanged. |
 
+| AC57 | T1–T4 | Trigger command: separate `trigger` command with `evals/triggers.json`/`--evals`, strict case schema (`id`,`query`,`should_trigger`,`split`), metadata-only request, `--runs`/`--pass-threshold` (default 0.5), positive >= T / negative < T scoring, rates/splits/summary, JSON/human/help/exit contracts. |
+| AC58 | X1–X2 | Optional verification scripts: manifest `verify` argv validation, `--allow-verify-scripts` opt-in (missing -> exit 2 before provider), no-shell execution with stdin output/cwd/env/timeout/capture, pass/fail/error semantics, result fields, runs/paired support, default output unchanged when absent. |
+| AC59 | M1–M5 | Compare command: two skill dirs + eval manifest, current/baseline execution + assertions, deterministic anonymous A/B labels by case parity, blind judge schema/payload without version identity, mapped winners, summary, JSON/human/help/exit contracts. |
+
 ## Assumptions
 
-See `clarification-log.md` assumptions A1–A75.
+See `clarification-log.md` assumptions A1–A90.
 
 ## Glossary
 

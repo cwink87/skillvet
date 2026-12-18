@@ -557,3 +557,65 @@ all pass; build wrote ./skillcheck
 - **Functional correctness:** 186/186 top-level tests pass; AC1–AC56 covered.
 - **Regressions:** 0 existing tests weakened; default single-run JSON/human output unchanged.
 - **Human calibration:** predicted all tests pass after implementation; actual 186/186 pass, 0 failures.
+
+## Follow-up 9 — Research-guided Phase 3
+
+**Approvals:** Phase 3 choices confirmed via clarification Q43–Q46 (separate trigger command; positive >= T / negative < T default 0.5; no-shell verify argv with `--allow-verify-scripts`; separate compare command with deterministic anonymous A/B blind judge). Behavioral spec additions (T1–T4, X1–X2, M1–M5, AC57–AC59, assumptions A76–A90) and Follow-up 9 plan approved before implementation.
+
+### TDD evidence
+
+1. **Task P3-A/B (trigger):** Added failing `TestT1_*`–`TestT3_*` core tests; `go test` failed on undefined `skill.Trigger*`. Implemented `internal/skill/trigger.go`; tests passed. Added failing `TestT4_Trigger_CLI`; failed on missing command/flags; implemented `trigger` command, flags, JSON/human renderers, help; fixed test server call reuse; tests passed.
+2. **Task P3-C (verification scripts):** Added failing `TestX1_*`/`TestX2_*` core and CLI tests; failed on missing `AllowVerifyScripts`/`Verify` types and flag. Implemented manifest `verify` parsing, opt-in config error, no-shell execution with stdin/cwd/env/timeout/capture, result model, failure reasons, CLI flag/renderer support; fixed timeout test expectation and `WaitDelay`; tests passed.
+3. **Task P3-D (compare):** Added failing `TestM1_*`–`TestM5_*` core and CLI tests; failed on undefined `skill.Compare*`. Implemented `internal/skill/compare.go` and CLI `compare` command, blind judge parity mapping, JSON/human renderers, help; adjusted input-file and side-assertion test expectations; tests passed.
+4. **Task P3-E (docs):** Extended README topic test first; failed on missing trigger/compare/verify topics. Updated `README.md`, `NOTES.md` Phase 3 checkboxes, and spec docs; tests passed.
+
+### Changes
+
+- `internal/skill/trigger.go` (new) — trigger manifest parsing, metadata-only requests, strict trigger response validation, scoring, split/positive/negative summaries.
+- `internal/skill/trigger_test.go` (new) — `TestT1_*`–`TestT3_*`.
+- `internal/skill/compare.go` (new) — two-skill execution, deterministic side assertions, parity-based anonymous A/B blind judge, winner mapping, summary.
+- `internal/skill/compare_test.go` (new) — `TestM1_*`–`TestM5_*`.
+- `internal/skill/eval.go` — optional `verify` manifest argv, `AllowVerifyScripts` opt-in/config error, no-shell execution/result model, pass/reason integration, runs/paired support.
+- `internal/skill/eval_test.go` — `TestX1_*`/`TestX2_*`.
+- `internal/cli/run.go` — `trigger` and `compare` commands/flags/renderers/help; eval `--allow-verify-scripts`; root/concise help updates.
+- `internal/cli/run_test.go` — `TestT4_*`, `TestX2_*`, `TestM5_*`, README topic updates.
+- `README.md`, `NOTES.md` — Phase 3 docs/checkboxes.
+- `docs/spec/{behavioral-spec,clarification-log,context-map,plan,audit-log}.md` — spec/plan/audit updates.
+
+### Verification evidence
+
+```text
+$ mise exec -- go test ./...
+ok  	github.com/cwink/skillcheck/internal/cli	0.610s
+ok  	github.com/cwink/skillcheck/internal/skill	(cached)
+
+$ mise exec -- go vet ./...
+(no output, exit 0)
+
+$ mise exec -- go build ./...
+(no output, exit 0)
+
+$ mise exec -- golangci-lint run
+0 issues.
+
+$ mise run test && mise run lint && mise run build
+all pass; build wrote ./skillcheck
+```
+
+- Test count: 197 top-level `--- PASS` tests, 0 failures.
+- Smoke: root help lists `trigger` and `compare`; `skillcheck validate`/`lint` on `.agents/skills/skillcheck` and `.agents/skills/idea-to-implementation` remain clean.
+- File inventory: modified/added files match declared Follow-up 9 scope (`internal/skill/{trigger,trigger_test,compare,compare_test,eval,eval_test}.go`, `internal/cli/{run,run_test}.go`, `README.md`, `NOTES.md`, `docs/spec/*`). Untracked `.agents/skills/idea-to-implementation/` and research docs remain untouched.
+
+### Follow-up 9 requirement evidence
+
+| Requirement | Tests |
+|-------------|-------|
+| T1–T4 (AC57) | `TestT1_Trigger_PrerequisitesAndManifest`, `TestT2_Trigger_RequestAndResponse`, `TestT3_Trigger_ScoringAndSummary`, `TestT4_Trigger_CLI` |
+| X1–X2 (AC58) | `TestX1_Eval_VerifySchemaAndOptIn`, `TestX2_Eval_VerifyExecution`, `TestX2_Eval_VerifyCLI` |
+| M1–M5 (AC59) | `TestM1_Compare_PrerequisitesAndManifest`, `TestM2_M3_Compare_ExecutionAndAssertions`, `TestM4_M5_Compare_BlindJudgeAndSummary`, `TestM5_Compare_CLI` |
+
+### Updated measurements
+
+- **Functional correctness:** 197/197 top-level tests pass; AC1–AC59 covered.
+- **Regressions:** 0 existing tests weakened; existing default command contracts preserved.
+- **Human calibration:** predicted all tests pass after implementation; actual 197/197 pass, 0 failures.

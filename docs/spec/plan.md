@@ -606,3 +606,69 @@
 - `mise exec -- golangci-lint run`
 - `mise run test && mise run lint && mise run build`
 - `git status --porcelain`
+
+---
+
+## Follow-up 9 — Research-guided Phase 3
+
+**Scope:** implement Phase 3 from `NOTES.md`: separate `trigger` command, optional eval verification scripts behind `--allow-verify-scripts`, and separate `compare` command with blind A/B judging. Existing commands/default outputs remain unchanged except documented new flags/fields.
+
+**Declared file scope:**
+- `internal/skill/trigger.go` (new)
+- `internal/skill/trigger_test.go` (new)
+- `internal/skill/compare.go` (new)
+- `internal/skill/compare_test.go` (new)
+- `internal/skill/eval.go`
+- `internal/skill/eval_test.go`
+- `internal/cli/run.go`
+- `internal/cli/run_test.go`
+- `README.md`
+- `NOTES.md`
+- `docs/spec/{behavioral-spec,clarification-log,context-map,plan,audit-log}.md`
+
+### Task P3-A — Trigger core (T1–T3, AC57)
+
+**Tests first (`internal/skill/trigger_test.go`, must fail before implementation):**
+- `TestT1_Trigger_PrerequisitesAndManifest`: missing/non-dir/unparseable skill; field errors tolerated; default `evals/triggers.json`; `--evals` override; missing/invalid manifest; strict schema (`cases`, unique non-empty id, query, bool should_trigger, split train/validation, unknown fields); no provider calls on manifest errors.
+- `TestT2_Trigger_RequestAndResponse`: metadata-only system/user payload (name/description/query, no body/references/scripts/path), request shape/auth/timeout; runs N; response strict JSON `trigger` bool + non-empty `reason`; provider/schema errors become run errors; usage/duration capture.
+- `TestT3_Trigger_ScoringAndSummary`: positive >= T / negative < T boundaries, default 0.5, custom threshold, run errors -> case error/exit precedence; rates, positive/negative counts, splits train/validation/unsplit ordering; error input yields no runs.
+
+**Implementation:** `internal/skill/trigger.go` reusing shared provider/parser helpers; result model and summary computation.
+
+### Task P3-B — Trigger CLI and output (T4, AC57)
+
+**Tests first (`internal/cli/run_test.go`, must fail before implementation):**
+- `TestT4_Trigger_CLI`: exit codes 0/1/2/3; `--evals`, `--runs`, `--pass-threshold` validation; JSON schema/rates/splits/arrays; human format/color/quiet; help/root/concise help; missing/extra args usage; flags order-independent; other commands unchanged.
+
+**Implementation:** add `trigger` command, flags/config, dedicated JSON/human renderers, help updates.
+
+### Task P3-C — Optional verification scripts (X1–X2, AC58)
+
+**Tests first (`internal/skill/eval_test.go` and `internal/cli/run_test.go`, must fail before implementation):**
+- Manifest `verify` schema validation; missing `--allow-verify-scripts` -> exit 2 before provider calls; no verify -> unchanged.
+- Execution: no shell argv, cwd skill root, stdin raw output, `SKILLCHECK_CASE_ID` env, stdout/stderr capture/truncation, exit 0 pass / nonzero fail / start-or-timeout error exit 3; pass combination with assertions/judge; failure reason `verify failed: exit code <N>`; runs/paired verify per run/side; JSON `verify` field present when run/omitted otherwise; help includes flag.
+
+**Implementation:** add `AllowVerifyScripts` option, manifest `verify` parsing, verification execution/result model, run pass/reason integration, CLI flag and JSON/human support.
+
+### Task P3-D — Compare core and CLI (M1–M5, AC59)
+
+**Tests first (`internal/skill/compare_test.go`, `internal/cli/run_test.go`, must fail before implementation):**
+- Prerequisites/manifest/default path/input files/verify ignored; execution current then baseline with own bundles; deterministic assertions side results; provider errors.
+- Blind judge: parity labels A/B, payload has no version identity/names/paths, strict schema winner/reason/evidence, mapping to current/baseline/tie, errors.
+- JSON/human/summary/exit codes/pre-case JSON; `--evals`, `--judge-model`, provider flags; help/root/concise help; missing/extra args; flags order-independent; other commands unchanged.
+
+**Implementation:** `internal/skill/compare.go` + CLI `compare` command, renderers, help updates.
+
+### Task P3-E — Docs and verification
+
+- Update `README.md` with trigger/verify/compare usage, flags, manifest schemas, output schemas, security warnings for verification scripts, exit codes.
+- Mark Phase 3 items complete in `NOTES.md`.
+- Update `docs/spec/audit-log.md` with approvals, TDD evidence, inventory, verification, measurements.
+
+**Verification commands:**
+- `mise exec -- go test ./...`
+- `mise exec -- go vet ./...`
+- `mise exec -- go build ./...`
+- `mise exec -- golangci-lint run`
+- `mise run test && mise run lint && mise run build`
+- `git status --porcelain`

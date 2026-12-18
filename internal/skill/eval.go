@@ -2,11 +2,13 @@ package skill
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -29,15 +31,16 @@ Do not use markdown fences. Do not include any other text.`
 
 // EvalOptions configures a single-run or extended LLM behavioral eval.
 type EvalOptions struct {
-	BaseURL       string
-	Model         string
-	JudgeModel    string
-	APIKey        string
-	Timeout       time.Duration
-	EvalsPath     string
-	Runs          int
-	PassThreshold float64
-	Paired        bool
+	BaseURL            string
+	Model              string
+	JudgeModel         string
+	APIKey             string
+	Timeout            time.Duration
+	EvalsPath          string
+	Runs               int
+	PassThreshold      float64
+	Paired             bool
+	AllowVerifyScripts bool
 }
 
 // EvalAssertionResult is the outcome of one deterministic output assertion.
@@ -70,6 +73,7 @@ type EvalRunResult struct {
 	Error      string                `json:"error"`
 	DurationMS int64                 `json:"duration_ms"`
 	Usage      EvalUsage             `json:"usage"`
+	Verify     *EvalVerifyResult     `json:"verify,omitempty"`
 }
 
 // EvalSideResult is the aggregate outcome of one paired configuration side.
@@ -82,6 +86,7 @@ type EvalSideResult struct {
 	Error      string                `json:"error"`
 	DurationMS int64                 `json:"duration_ms"`
 	Usage      EvalUsage             `json:"usage"`
+	Verify     *EvalVerifyResult     `json:"verify,omitempty"`
 	Runs       []EvalRunResult       `json:"runs"`
 }
 
@@ -91,6 +96,16 @@ type EvalPairedResult struct {
 	Delta        float64        `json:"delta"`
 	Regression   bool           `json:"regression"`
 	Gain         bool           `json:"gain"`
+}
+
+// EvalVerifyResult is the outcome of one verification command.
+type EvalVerifyResult struct {
+	Command  []string `json:"command"`
+	Passed   bool     `json:"passed"`
+	ExitCode int      `json:"exit_code"`
+	Stdout   string   `json:"stdout"`
+	Stderr   string   `json:"stderr"`
+	Error    string   `json:"error"`
 }
 
 // EvalCaseResult is the outcome of one eval case.
@@ -104,6 +119,7 @@ type EvalCaseResult struct {
 	Error      string                `json:"error"`
 	DurationMS int64                 `json:"duration_ms"`
 	Usage      EvalUsage             `json:"usage"`
+	Verify     *EvalVerifyResult     `json:"verify,omitempty"`
 	Runs       []EvalRunResult       `json:"runs"`
 	Paired     *EvalPairedResult     `json:"paired,omitempty"`
 }
@@ -161,6 +177,7 @@ type EvalResult struct {
 	Path             string
 	Cases            []EvalCaseResult
 	Error            string
+	ConfigError      bool
 	Summary          EvalSummary
 	AssertionHygiene []EvalAssertionHygiene
 }
@@ -175,6 +192,7 @@ type rawEvalCase struct {
 	ExpectedOutput json.RawMessage `json:"expected_output"`
 	Assertions     json.RawMessage `json:"assertions"`
 	InputFiles     json.RawMessage `json:"input_files"`
+	Verify         json.RawMessage `json:"verify"`
 }
 
 type rawEvalAssertion struct {
@@ -195,6 +213,7 @@ type evalCase struct {
 	hasExpected    bool
 	assertions     []evalAssertion
 	inputFiles     []string
+	verify         []string
 }
 
 type evalUserInputFile struct {
@@ -322,6 +341,13 @@ func Eval(pathArg string, opts EvalOptions) (res EvalResult) {
 		res.Error = err.Error()
 		return res
 	}
+	for _, c := range cases {
+		if len(c.verify) > 0 && !opts.AllowVerifyScripts {
+			res.Error = "eval manifest uses verify scripts but --allow-verify-scripts was not passed"
+			res.ConfigError = true
+			return res
+		}
+	}
 
 	baseBundle, err := buildReviewBundle(abs, doc)
 	if err != nil {
@@ -387,9 +413,9 @@ func evalOneCase(c evalCase, opts EvalOptions, judgeModel, skillAbs, manifestDir
 	withRuns := make([]EvalRunResult, 0, opts.Runs)
 	withoutRuns := make([]EvalRunResult, 0, opts.Runs)
 	for i := 0; i < opts.Runs; i++ {
-		withRuns = append(withRuns, executeEvalRun(opts, judgeModel, systemWith, string(userData), c))
+		withRuns = append(withRuns, executeEvalRun(opts, judgeModel, skillAbs, systemWith, string(userData), c))
 		if opts.Paired {
-			withoutRuns = append(withoutRuns, executeEvalRun(opts, judgeModel, evalNoSkillSystemPrompt, string(userData), c))
+			withoutRuns = append(withoutRuns, executeEvalRun(opts, judgeModel, skillAbs, evalNoSkillSystemPrompt, string(userData), c))
 		}
 	}
 
@@ -401,6 +427,7 @@ func evalOneCase(c evalCase, opts EvalOptions, judgeModel, skillAbs, manifestDir
 	cr.Judge = withSide.Judge
 	cr.DurationMS = withSide.DurationMS
 	cr.Usage = withSide.Usage
+	cr.Verify = withSide.Verify
 	cr.Runs = withRuns
 
 	if !opts.Paired {
@@ -424,7 +451,7 @@ func evalOneCase(c evalCase, opts EvalOptions, judgeModel, skillAbs, manifestDir
 	return cr
 }
 
-func executeEvalRun(opts EvalOptions, judgeModel, system, userData string, c evalCase) EvalRunResult {
+func executeEvalRun(opts EvalOptions, judgeModel, skillAbs, system, userData string, c evalCase) EvalRunResult {
 	start := time.Now()
 	run := EvalRunResult{Assertions: make([]EvalAssertionResult, 0)}
 	output, execUsage, err := postChatCompletion(chatOptions{
@@ -455,6 +482,20 @@ func executeEvalRun(opts EvalOptions, judgeModel, system, userData string, c eva
 			allAssertionsPass = false
 		}
 	}
+	checksPass := allAssertionsPass
+	if len(c.verify) > 0 {
+		verify := runEvalVerify(opts, skillAbs, c.id, c.verify, output)
+		run.Verify = verify
+		if verify.Error != "" {
+			run.Error = "verification failed to run: " + verify.Error
+			run.DurationMS = time.Since(start).Milliseconds()
+			run.Usage = EvalUsage(usage)
+			return run
+		}
+		if !verify.Passed {
+			checksPass = false
+		}
+	}
 	judgePassed := true
 	if c.hasExpected {
 		judge, judgeUsage, judgeErr := callEvalJudge(opts, judgeModel, c.prompt, c.expectedOutput, output)
@@ -470,7 +511,7 @@ func executeEvalRun(opts EvalOptions, judgeModel, system, userData string, c eva
 		run.Judge = judge
 		judgePassed = judge.Passed
 	}
-	run.Passed = allAssertionsPass && judgePassed
+	run.Passed = checksPass && judgePassed
 	run.DurationMS = time.Since(start).Milliseconds()
 	run.Usage = EvalUsage(usage)
 	return run
@@ -501,6 +542,7 @@ func aggregateEvalSide(runs []EvalRunResult, threshold float64) EvalSideResult {
 			side.Assertions = last.Assertions
 		}
 		side.Judge = last.Judge
+		side.Verify = last.Verify
 	}
 	side.Passed = len(runs) > 0 && side.Error == "" && side.PassRate >= threshold
 	return side
@@ -638,6 +680,61 @@ func computeEvalAssertionHygiene(cases []evalCase, results []EvalCaseResult) []E
 	return out
 }
 
+type cappedBuffer struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	if c.limit > 0 && c.buf.Len() < c.limit {
+		remaining := c.limit - c.buf.Len()
+		if len(p) > remaining {
+			p = p[:remaining]
+		}
+		_, _ = c.buf.Write(p)
+	}
+	return len(p), nil
+}
+
+func runEvalVerify(opts EvalOptions, skillAbs, caseID string, argv []string, output string) *EvalVerifyResult {
+	result := &EvalVerifyResult{
+		Command:  append([]string{}, argv...),
+		ExitCode: -1,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), opts.Timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Dir = skillAbs
+	cmd.WaitDelay = 100 * time.Millisecond
+	cmd.Stdin = strings.NewReader(output)
+	cmd.Env = append(os.Environ(), "SKILLCHECK_CASE_ID="+caseID)
+	stdout := &cappedBuffer{limit: 65536}
+	stderr := &cappedBuffer{limit: 65536}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	err := cmd.Run()
+	outBytes, _ := truncateUTF8(stdout.buf.Bytes(), 65536)
+	errBytes, _ := truncateUTF8(stderr.buf.Bytes(), 65536)
+	result.Stdout = string(outBytes)
+	result.Stderr = string(errBytes)
+	if err == nil {
+		result.Passed = true
+		result.ExitCode = 0
+		return result
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		result.Error = "verification command timed out"
+		return result
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		result.ExitCode = exitErr.ExitCode()
+		return result
+	}
+	result.Error = err.Error()
+	return result
+}
+
 func parseEvalManifest(data []byte) ([]evalCase, error) {
 	if !utf8.Valid(data) {
 		return nil, errors.New("eval manifest is not valid UTF-8")
@@ -747,6 +844,29 @@ func parseEvalCase(raw json.RawMessage) (evalCase, error) {
 				return evalCase{}, fmt.Errorf("input_files %d must be a non-empty string", j)
 			}
 			c.inputFiles = append(c.inputFiles, value)
+		}
+	}
+	if rc.Verify != nil {
+		rawVerify := strings.TrimSpace(string(rc.Verify))
+		if rawVerify == "null" || !strings.HasPrefix(rawVerify, "[") {
+			return evalCase{}, errors.New("verify must be a non-empty array of strings")
+		}
+		var rawList []json.RawMessage
+		if err := json.Unmarshal(rc.Verify, &rawList); err != nil {
+			return evalCase{}, fmt.Errorf("verify must be a non-empty array of strings: %w", err)
+		}
+		if len(rawList) == 0 {
+			return evalCase{}, errors.New("verify must be a non-empty array of strings")
+		}
+		for j, rawVerifyArg := range rawList {
+			value, present, strErr := decodeEvalString(rawVerifyArg, "verify entry")
+			if strErr != nil {
+				return evalCase{}, fmt.Errorf("verify %d: %w", j, strErr)
+			}
+			if !present || strings.TrimSpace(value) == "" {
+				return evalCase{}, fmt.Errorf("verify %d must be a non-empty string", j)
+			}
+			c.verify = append(c.verify, value)
 		}
 	}
 	if !c.hasExpected && len(c.assertions) == 0 {
