@@ -42,6 +42,7 @@ var (
 	errMissingLintPaths  = errors.New("at least one skill directory path is required")
 	errMissingAuditPaths = errors.New("at least one skill directory path is required")
 	errReviewArgs        = errors.New("review requires exactly one skill directory path")
+	errEvalArgs          = errors.New("eval requires exactly one skill directory path")
 )
 
 // Run executes the CLI with the given arguments and returns the process exit code.
@@ -98,6 +99,13 @@ func Run(args []string, opts Options) int {
 		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck review --help' for more information.")
 		return 2
 	}
+	if errors.Is(err, errEvalArgs) {
+		_, _ = fmt.Fprintln(opts.Stderr, "error: eval requires exactly one skill directory path")
+		_, _ = fmt.Fprintln(opts.Stderr, "Usage:")
+		_, _ = fmt.Fprintln(opts.Stderr, "  skillcheck eval <path>")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck eval --help' for more information.")
+		return 2
+	}
 	_, _ = fmt.Fprintf(opts.Stderr, "error: %v\n", err)
 	return 2
 }
@@ -105,20 +113,22 @@ func Run(args []string, opts Options) int {
 func newRoot(opts *Options) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "skillcheck",
-		Short: "Validate, lint, audit, and review Agent Skills directories against the agentskills.io specification",
-		Long: `Validate, lint, audit, and review Agent Skills directories against the agentskills.io specification.
+		Short: "Validate, lint, audit, review, and evaluate Agent Skills directories against the agentskills.io specification",
+		Long: `Validate, lint, audit, review, and evaluate Agent Skills directories against the agentskills.io specification.
 
 Validate checks required SKILL.md frontmatter, naming rules, optional fields, and
 selected recommendations (warnings). Lint runs separate advisory heuristic checks.
 Audit compares multiple skills for corpus-level hygiene issues. Review runs an
-opt-in LLM-assisted rubric review. Reports are written to stdout; usage errors to stderr.
+opt-in LLM-assisted rubric review. Eval runs single-run LLM behavioral cases.
+Reports are written to stdout; usage errors to stderr.
 
 Documentation and issues: ` + docsURL,
 		Example: `  skillcheck validate ./my-skill
   skillcheck validate --json ./skill-a ./skill-b
   skillcheck lint --strict ./my-skill
   skillcheck audit ./skills-a ./skills-b
-  skillcheck review --base-url http://localhost:11434/v1 --model llama3 ./my-skill`,
+  skillcheck review --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+  skillcheck eval --base-url http://localhost:11434/v1 --model llama3 ./my-skill`,
 		Version:                    Version,
 		SilenceErrors:              true,
 		SilenceUsage:               true,
@@ -146,7 +156,7 @@ Documentation and issues: ` + docsURL,
 	root.PersistentFlags().Bool("json", false, "Output machine-readable JSON")
 	root.PersistentFlags().BoolP("quiet", "q", false, "Suppress human-readable stdout output")
 	root.PersistentFlags().Bool("no-color", false, "Disable color output")
-	root.AddCommand(newValidateCmd(opts), newLintCmd(opts), newAuditCmd(opts), newReviewCmd(opts))
+	root.AddCommand(newValidateCmd(opts), newLintCmd(opts), newAuditCmd(opts), newReviewCmd(opts), newEvalCmd(opts))
 	return root
 }
 
@@ -261,6 +271,147 @@ Documentation and issues: ` + docsURL,
 	}
 	cmd.Flags().Bool("strict", false, "Exit 1 if any audit finding is emitted")
 	return cmd
+}
+
+func newEvalCmd(opts *Options) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "eval <path>",
+		Short: "Run single-run LLM behavioral eval cases on one skill directory",
+		Long: `Run single-run LLM behavioral eval cases on one Agent Skills directory.
+
+Cases are read from evals/evals.json inside the skill directory by default,
+or from --evals. Each case is sent once to an OpenAI-compatible chat
+completions endpoint with the skill bundle, then graded with deterministic
+assertions and an optional LLM judge when expected_output is present.
+
+Environment fallbacks:
+  SKILLCHECK_LLM_BASE_URL       provider base URL
+  SKILLCHECK_LLM_MODEL          execution model name
+  SKILLCHECK_LLM_JUDGE_MODEL    judge model name (defaults to execution model)
+  SKILLCHECK_LLM_API_KEY        API key (prefer --api-key-file)
+
+Exit codes:
+  0  all eval cases passed
+  1  at least one case failed and no case errors occurred
+  2  usage/configuration error
+  3  input/provider/judge error (precedence over case failures)
+
+Documentation and issues: ` + docsURL,
+		Example: `  skillcheck eval --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+  skillcheck eval --evals ./custom-evals.json --judge-model judge-model --base-url https://api.example.com/v1 --model exec-model ./my-skill
+  skillcheck eval --json --base-url http://localhost:11434/v1 --model llama3 ./my-skill`,
+		SilenceErrors: true,
+		SilenceUsage:  true,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) != 1 {
+				return errEvalArgs
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			jsonOut, _ := cmd.Flags().GetBool("json")
+			quiet, _ := cmd.Flags().GetBool("quiet")
+			noColor, _ := cmd.Flags().GetBool("no-color")
+			evalsPath, _ := cmd.Flags().GetString("evals")
+			baseURL, _ := cmd.Flags().GetString("base-url")
+			model, _ := cmd.Flags().GetString("model")
+			judgeModel, _ := cmd.Flags().GetString("judge-model")
+			apiKeyFile, _ := cmd.Flags().GetString("api-key-file")
+			timeout, _ := cmd.Flags().GetDuration("timeout")
+			return runEval(args[0], opts, jsonOut, quiet, noColor, evalsPath, baseURL, model, judgeModel, apiKeyFile, timeout)
+		},
+	}
+	cmd.Flags().String("evals", "", "Path to eval manifest JSON (default <path>/evals/evals.json)")
+	cmd.Flags().String("base-url", "", "OpenAI-compatible provider base URL")
+	cmd.Flags().String("model", "", "Execution model name")
+	cmd.Flags().String("judge-model", "", "Judge model name (defaults to execution model)")
+	cmd.Flags().String("api-key-file", "", "File containing the provider API key")
+	cmd.Flags().Duration("timeout", 60*time.Second, "Provider request timeout")
+	return cmd
+}
+
+func runEval(pathArg string, opts *Options, jsonOut, quiet, noColor bool, evalsPath, baseURL, model, judgeModel, apiKeyFile string, timeout time.Duration) error {
+	if baseURL == "" {
+		baseURL = opts.Getenv("SKILLCHECK_LLM_BASE_URL")
+	}
+	if model == "" {
+		model = opts.Getenv("SKILLCHECK_LLM_MODEL")
+	}
+	if judgeModel == "" {
+		judgeModel = opts.Getenv("SKILLCHECK_LLM_JUDGE_MODEL")
+	}
+	if timeout <= 0 {
+		_, _ = fmt.Fprintln(opts.Stderr, "error: --timeout must be greater than zero")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck eval --help' for more information.")
+		return &exitError{code: 2}
+	}
+
+	apiKey := opts.Getenv("SKILLCHECK_LLM_API_KEY")
+	if apiKeyFile != "" {
+		data, err := os.ReadFile(apiKeyFile)
+		if err != nil {
+			_, _ = fmt.Fprintf(opts.Stderr, "error: cannot read API key file %s: %v\n", apiKeyFile, err)
+			if jsonOut {
+				writeEvalJSON(opts.Stdout, nil)
+			}
+			return &exitError{code: 3}
+		}
+		apiKey = strings.TrimSpace(string(data))
+	}
+
+	if strings.TrimSpace(baseURL) == "" || strings.TrimSpace(model) == "" {
+		if strings.TrimSpace(baseURL) == "" {
+			_, _ = fmt.Fprintln(opts.Stderr, "error: eval requires a base URL (--base-url or SKILLCHECK_LLM_BASE_URL)")
+		}
+		if strings.TrimSpace(model) == "" {
+			_, _ = fmt.Fprintln(opts.Stderr, "error: eval requires a model (--model or SKILLCHECK_LLM_MODEL)")
+		}
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck eval --help' for more information.")
+		return &exitError{code: 2}
+	}
+	if strings.TrimSpace(judgeModel) == "" {
+		judgeModel = model
+	}
+
+	res := skill.Eval(pathArg, skill.EvalOptions{
+		BaseURL:    baseURL,
+		Model:      model,
+		JudgeModel: judgeModel,
+		APIKey:     apiKey,
+		Timeout:    timeout,
+		EvalsPath:  evalsPath,
+	})
+	if res.Error != "" {
+		_, _ = fmt.Fprintf(opts.Stderr, "error: %s\n", res.Error)
+		if jsonOut {
+			writeEvalJSON(opts.Stdout, nil)
+		}
+		return &exitError{code: 3}
+	}
+
+	if jsonOut {
+		writeEvalJSON(opts.Stdout, []skill.EvalResult{res})
+	} else if !quiet {
+		writeEvalHuman(opts.Stdout, res, colorEnabled(opts, noColor))
+	}
+
+	hasCaseError := false
+	hasFailure := false
+	for _, c := range res.Cases {
+		if c.Error != "" {
+			hasCaseError = true
+		}
+		if !c.Passed {
+			hasFailure = true
+		}
+	}
+	if hasCaseError {
+		return &exitError{code: 3}
+	}
+	if hasFailure {
+		return &exitError{code: 1}
+	}
+	return nil
 }
 
 func newReviewCmd(opts *Options) *cobra.Command {
@@ -565,6 +716,130 @@ type reviewJSONDocument struct {
 	Results []reviewJSONResult `json:"results"`
 }
 
+type evalJSONAssertion struct {
+	Type   string `json:"type"`
+	Value  string `json:"value"`
+	Passed bool   `json:"passed"`
+}
+
+type evalJSONJudge struct {
+	Passed   bool   `json:"passed"`
+	Reason   string `json:"reason"`
+	Evidence string `json:"evidence"`
+}
+
+type evalJSONCase struct {
+	ID         string              `json:"id"`
+	Passed     bool                `json:"passed"`
+	Output     string              `json:"output"`
+	Assertions []evalJSONAssertion `json:"assertions"`
+	Judge      *evalJSONJudge      `json:"judge"`
+	Error      string              `json:"error"`
+}
+
+type evalJSONResult struct {
+	Path  string         `json:"path"`
+	Cases []evalJSONCase `json:"cases"`
+}
+
+type evalJSONDocument struct {
+	Results []evalJSONResult `json:"results"`
+}
+
+func writeEvalJSON(w io.Writer, results []skill.EvalResult) {
+	doc := evalJSONDocument{Results: make([]evalJSONResult, 0, len(results))}
+	for _, res := range results {
+		jr := evalJSONResult{
+			Path:  res.Path,
+			Cases: make([]evalJSONCase, 0, len(res.Cases)),
+		}
+		for _, c := range res.Cases {
+			jc := evalJSONCase{
+				ID:         c.ID,
+				Passed:     c.Passed,
+				Output:     c.Output,
+				Assertions: make([]evalJSONAssertion, 0, len(c.Assertions)),
+				Error:      c.Error,
+			}
+			for _, a := range c.Assertions {
+				jc.Assertions = append(jc.Assertions, evalJSONAssertion{
+					Type:   a.Type,
+					Value:  a.Value,
+					Passed: a.Passed,
+				})
+			}
+			if c.Judge != nil {
+				jc.Judge = &evalJSONJudge{
+					Passed:   c.Judge.Passed,
+					Reason:   c.Judge.Reason,
+					Evidence: c.Judge.Evidence,
+				}
+			}
+			jr.Cases = append(jr.Cases, jc)
+		}
+		doc.Results = append(doc.Results, jr)
+	}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		return
+	}
+	_, _ = fmt.Fprintln(w, string(data))
+}
+
+func writeEvalHuman(w io.Writer, res skill.EvalResult, color bool) {
+	passed := 0
+	for _, c := range res.Cases {
+		if c.Passed && c.Error == "" {
+			passed++
+		}
+	}
+	if passed == len(res.Cases) {
+		label := "ok"
+		if color {
+			label = "\x1b[32mok\x1b[0m"
+		}
+		_, _ = fmt.Fprintf(w, "eval: %s\n", label)
+	} else {
+		_, _ = fmt.Fprintf(w, "eval: %d/%d cases passed\n", passed, len(res.Cases))
+	}
+	for _, c := range res.Cases {
+		if c.Error != "" {
+			label := "error"
+			if color {
+				label = "\x1b[31m" + label + "\x1b[0m"
+			}
+			_, _ = fmt.Fprintf(w, "  %s %s: %s\n", label, c.ID, c.Error)
+			continue
+		}
+		if c.Passed {
+			label := "pass"
+			if color {
+				label = "\x1b[32m" + label + "\x1b[0m"
+			}
+			_, _ = fmt.Fprintf(w, "  %s %s\n", label, c.ID)
+			continue
+		}
+		label := "fail"
+		if color {
+			label = "\x1b[31m" + label + "\x1b[0m"
+		}
+		_, _ = fmt.Fprintf(w, "  %s %s: %s\n", label, c.ID, evalFailureReason(c))
+	}
+}
+
+func evalFailureReason(c skill.EvalCaseResult) string {
+	parts := make([]string, 0, len(c.Assertions)+1)
+	for _, a := range c.Assertions {
+		if !a.Passed {
+			parts = append(parts, fmt.Sprintf("assertion %s failed: %s", a.Type, a.Value))
+		}
+	}
+	if c.Judge != nil && !c.Judge.Passed {
+		parts = append(parts, "judge failed: "+c.Judge.Reason)
+	}
+	return strings.Join(parts, "; ")
+}
+
 func writeReviewJSON(w io.Writer, results []skill.ReviewResult) {
 	doc := reviewJSONDocument{Results: make([]reviewJSONResult, 0, len(results))}
 	for _, res := range results {
@@ -756,19 +1031,21 @@ func writeHuman(w io.Writer, results []skill.Result, color bool) {
 }
 
 func printConciseHelp(w io.Writer) {
-	_, _ = fmt.Fprint(w, `skillcheck validates, lints, audits, and reviews Agent Skills directories against the agentskills.io specification.
+	_, _ = fmt.Fprint(w, `skillcheck validates, lints, audits, reviews, and evaluates Agent Skills directories against the agentskills.io specification.
 
 Usage:
   skillcheck validate <path>...
   skillcheck lint <path>...
   skillcheck audit <path>...
   skillcheck review <path>
+  skillcheck eval <path>
 
 Examples:
   skillcheck validate ./my-skill
   skillcheck lint --strict ./my-skill
   skillcheck audit ./skill-a ./skill-b
   skillcheck review --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+  skillcheck eval --base-url http://localhost:11434/v1 --model llama3 ./my-skill
 
 Flags:
   --json        Output machine-readable JSON

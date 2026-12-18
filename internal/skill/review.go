@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -132,10 +131,6 @@ func Review(pathArg string, opts ReviewOptions) (res ReviewResult) {
 	}
 
 	baseURL := strings.TrimRight(strings.TrimSpace(opts.BaseURL), "/")
-	endpoint := baseURL
-	if !strings.HasSuffix(endpoint, "/chat/completions") {
-		endpoint += "/chat/completions"
-	}
 
 	cacheKey := reviewCacheKey(opts.Model, baseURL, bundleJSON)
 	if !opts.NoCache && opts.CacheDir != "" {
@@ -145,7 +140,7 @@ func Review(pathArg string, opts ReviewOptions) (res ReviewResult) {
 		}
 	}
 
-	content, err := callReviewProvider(opts, endpoint, string(bundleJSON))
+	content, err := callReviewProvider(opts, string(bundleJSON))
 	if err != nil {
 		res.Error = err.Error()
 		return res
@@ -430,71 +425,15 @@ func writeReviewCache(cacheDir, key string, findings []ReviewFinding) {
 	_ = os.WriteFile(filepath.Join(cacheDir, key+".json"), data, 0o600)
 }
 
-type reviewChatMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
-}
-
-type reviewChatRequest struct {
-	Model       string              `json:"model"`
-	Temperature float64             `json:"temperature"`
-	Messages    []reviewChatMessage `json:"messages"`
-}
-
-type reviewChatResponse struct {
-	Choices []struct {
-		Message struct {
-			Content string `json:"content"`
-		} `json:"message"`
-	} `json:"choices"`
-}
-
-func callReviewProvider(opts ReviewOptions, endpoint, bundleJSON string) (string, error) {
-	requestBody := reviewChatRequest{
-		Model:       opts.Model,
-		Temperature: 0,
-		Messages: []reviewChatMessage{
-			{Role: "system", Content: reviewSystemPrompt},
-			{Role: "user", Content: bundleJSON},
-		},
-	}
-	data, err := json.Marshal(requestBody)
-	if err != nil {
-		return "", fmt.Errorf("marshal review request: %w", err)
-	}
-	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(data))
-	if err != nil {
-		return "", fmt.Errorf("build review request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if opts.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+opts.APIKey)
-	}
-	client := &http.Client{Timeout: opts.Timeout}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("review provider request failed: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return "", fmt.Errorf("read review provider response: %w", err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("review provider returned HTTP %d: %s", resp.StatusCode, truncateForError(string(body), 200))
-	}
-	var parsed reviewChatResponse
-	if err := json.Unmarshal(body, &parsed); err != nil {
-		return "", fmt.Errorf("invalid review provider response JSON: %w", err)
-	}
-	if len(parsed.Choices) == 0 {
-		return "", errors.New("review provider response has no choices")
-	}
-	content := parsed.Choices[0].Message.Content
-	if strings.TrimSpace(content) == "" {
-		return "", errors.New("review provider response has empty message content")
-	}
-	return content, nil
+func callReviewProvider(opts ReviewOptions, bundleJSON string) (string, error) {
+	return postChatCompletion(chatOptions{
+		BaseURL: opts.BaseURL,
+		APIKey:  opts.APIKey,
+		Timeout: opts.Timeout,
+	}, "review", opts.Model, []chatMessage{
+		{Role: "system", Content: reviewSystemPrompt},
+		{Role: "user", Content: bundleJSON},
+	})
 }
 
 func truncateForError(s string, max int) string {

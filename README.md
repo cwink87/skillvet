@@ -9,7 +9,9 @@ objective recommendations are reported as **warnings** and never fail validation
 `skillcheck lint` is a separate advisory heuristic layer for softer authoring guidance;
 it never changes `validate` output or exit codes. `skillcheck audit` adds corpus-level
 checks across multiple explicit skill directories. `skillcheck review` adds an opt-in
-LLM-assisted rubric review using an OpenAI-compatible HTTP endpoint.
+LLM-assisted rubric review using an OpenAI-compatible HTTP endpoint. `skillcheck eval`
+runs single-run LLM behavioral eval cases with deterministic assertions and an optional
+LLM judge.
 
 ## Tooling (mise)
 
@@ -56,11 +58,15 @@ skillcheck audit --json ./skill-a ./skill-b
 skillcheck review --base-url http://localhost:11434/v1 --model llama3 ./my-skill
 skillcheck review --strict --base-url https://api.example.com/v1 --model review-model ./my-skill
 skillcheck review --json --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+skillcheck eval --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+skillcheck eval --evals ./custom-evals.json --judge-model judge-model --base-url https://api.example.com/v1 --model exec-model ./my-skill
+skillcheck eval --json --base-url http://localhost:11434/v1 --model llama3 ./my-skill
 skillcheck --help
 skillcheck validate --help
 skillcheck lint --help
 skillcheck audit --help
 skillcheck review --help
+skillcheck eval --help
 skillcheck --version
 ```
 
@@ -69,7 +75,7 @@ processed in argument order. There is no recursive discovery, no stdin input, an
 direct `SKILL.md` file-path argument. `validate` checks spec compliance; `lint` requires
 a parseable `SKILL.md` and emits advisory heuristic findings; `audit` compares multiple
 explicit skill directories (duplicate paths deduped by cleaned absolute path); `review`
-requires exactly one skill directory and only calls the network when configured.
+and `eval` require exactly one skill directory and only call the network when configured.
 
 ### Flags
 
@@ -79,10 +85,12 @@ requires exactly one skill directory and only calls the network when configured.
 | `-q`, `--quiet` | Suppress all human-readable stdout output; exit code and stderr usage errors remain. Does not suppress `--json`. |
 | `--no-color` | Disable color output. |
 | `--strict` | Lint/audit/review only: exit `1` when any finding is emitted. |
-| `--base-url` | Review only: OpenAI-compatible provider base URL (env `SKILLCHECK_LLM_BASE_URL`). |
-| `--model` | Review only: provider model name (env `SKILLCHECK_LLM_MODEL`). |
-| `--api-key-file` | Review only: file containing the provider API key (env fallback `SKILLCHECK_LLM_API_KEY`; secrets are not accepted as flags). |
-| `--timeout` | Review only: provider request timeout (default `60s`). |
+| `--evals` | Eval only: path to eval manifest JSON (default `<path>/evals/evals.json`). |
+| `--base-url` | Review/eval: OpenAI-compatible provider base URL (env `SKILLCHECK_LLM_BASE_URL`). |
+| `--model` | Review/eval: execution/provider model name (env `SKILLCHECK_LLM_MODEL`). |
+| `--judge-model` | Eval only: judge model name (env `SKILLCHECK_LLM_JUDGE_MODEL`, defaults to `--model`). |
+| `--api-key-file` | Review/eval: file containing the provider API key (env fallback `SKILLCHECK_LLM_API_KEY`; secrets are not accepted as flags). |
+| `--timeout` | Review/eval: provider request timeout (default `60s`). |
 | `--no-cache` | Review only: disable the review response cache. |
 | `-h`, `--help` | Show help. Works on the root command and subcommands, and ignores other arguments. |
 | `--version` | Print `skillcheck 0.1.0` and exit `0` (root flag). |
@@ -91,7 +99,9 @@ Persistent flags (`--json`, `-q/--quiet`, `--no-color`) are order-independent re
 to the subcommand and positional arguments. `--strict` and positional arguments are
 order-independent after the `lint`, `audit`, or `review` subcommand. Review local flags
 (`--strict`, `--base-url`, `--model`, `--api-key-file`, `--timeout`, `--no-cache`) and
-the path are order-independent after `review`. `--` terminates flag parsing.
+the path are order-independent after `review`. Eval local flags (`--evals`,
+`--base-url`, `--model`, `--judge-model`, `--api-key-file`, `--timeout`) and the path
+are order-independent after `eval`. `--` terminates flag parsing.
 
 Color is enabled only when all of the following hold: `--no-color` is absent,
 `NO_COLOR` is unset/empty, `FORCE_COLOR` is unset/empty/`0` **or** stdout is a TTY
@@ -134,6 +144,15 @@ with `TERM != dumb`. JSON output is never colored. Help/version output is never 
 | `1` | `--strict` was passed and at least one finding was emitted. |
 | `2` | Usage/configuration error (missing/extra paths, unknown flag, missing base URL/model, invalid timeout). |
 | `3` | Prerequisite/input/provider error (missing path, unparseable skill, unreadable API key file, network/HTTP/schema failure), taking precedence over `--strict` exit `1`. |
+
+### `eval`
+
+| Code | Meaning |
+|------|---------|
+| `0` | Eval ran and every case passed. |
+| `1` | Eval ran with no case errors and at least one case failed an assertion or judge. |
+| `2` | Usage/configuration error (missing/extra paths, unknown flag, missing base URL/model, invalid timeout). |
+| `3` | Prerequisite/input/provider/judge error (missing skill or manifest, invalid manifest, unreadable API key file, or any case error), taking precedence over exit `1`. |
 
 Help and version requests exit `0`. `skillcheck` with no arguments prints concise help
 to stdout and exits `2`.
@@ -567,10 +586,133 @@ Exactly one JSON object followed by a newline:
 `{"results":[]}` with `--json`, an error to stderr, and exit `3`. JSON is never colored
 and is unaffected by `-q`.
 
+## Eval output
+
+`skillcheck eval <path>` accepts exactly one skill directory. It is opt-in: no network
+call is made unless base URL and model are configured. `validate`, `lint`, and `audit`
+never call the network; `eval` never writes a cache.
+
+### Eval manifest
+
+By default, cases are read from `<skill>/evals/evals.json`; `--evals <file>` overrides
+the path (relative paths resolve against the current working directory). The manifest
+must be a valid UTF-8 JSON object:
+
+```json
+{
+  "cases": [
+    {
+      "id": "extract-invoice",
+      "prompt": "Extract the invoice total from this text.",
+      "expected_output": "42.00",
+      "assertions": [
+        {"type": "contains", "value": "42.00"}
+      ],
+      "input_files": ["inputs/invoice.txt"]
+    }
+  ]
+}
+```
+
+- `cases` is required and non-empty; unknown top-level, case, and assertion fields are errors.
+- `id` is required, non-empty, and unique; `prompt` is required and non-empty.
+- `expected_output` is optional; when present it must be non-empty and triggers the LLM judge.
+- `assertions` is optional; each item has `type` in `contains`, `not_contains`, `regex`,
+  or `exact` and a non-empty `value`. `regex` values must compile as Go regexps.
+- `input_files` is optional; each path is relative to the manifest directory, must not be
+  absolute or escape that directory, and must be readable regular UTF-8 text without NUL
+  bytes. Per-file cap is 65,536 bytes and total cap per case is 262,144 bytes, truncated
+  on a UTF-8 rune boundary (`truncated: true` when bytes are omitted).
+- Each case needs at least one assertion or `expected_output`; cases execute sequentially
+  in manifest order. Manifest parse/schema errors abort before any provider call (exit `3`).
+
+### Eval execution and judge
+
+- Provider configuration matches review (`--base-url`, `--model`, `--api-key-file`,
+  `--timeout`; env fallbacks). `--judge-model` / `SKILLCHECK_LLM_JUDGE_MODEL` overrides
+  the judge model and defaults to the execution model.
+- The execution system message contains instructions to complete the task using the skill
+  bundle followed by the review bundle JSON. The eval manifest and all case input files
+  are excluded from that bundle so expected outputs, assertions, and inputs are not sent
+  as skill content. The user message is compact JSON
+  `{"prompt":"...","input_files":[{"path":"...","content":"...","truncated":false}]}`.
+- Execution is a single `POST` to `/chat/completions` with `temperature: 0`, two messages,
+  and optional bearer auth. No tools are used and no skill scripts are executed.
+- Deterministic assertions run against the raw output in manifest order and all must pass:
+  `contains`, `not_contains`, `regex`, and `exact`.
+- When `expected_output` is present and execution succeeded, the judge runs even if
+  assertions failed. Judge request uses the judge model and compact JSON
+  `{"prompt","expected_output","actual_output"}`; the judge must return strict JSON
+  `{"passed":true|false,"reason":"...","evidence":"..."}` with non-empty reason and
+  evidence. Unknown fields are ignored; invalid JSON/schema is a case error.
+- A case passes only when all assertions pass and (when run) the judge passes. Provider,
+  input-file, and judge errors are recorded on the case; remaining cases continue and
+  exit `3` takes precedence over case failures (`1`). There is no cache.
+
+### Eval human output
+
+```text
+eval: ok
+  pass extract-invoice
+```
+
+```text
+eval: 1/3 cases passed
+  pass extract-invoice
+  fail edge-case: assertion contains failed: 42.00
+  error broken: eval provider returned HTTP 500: oops
+```
+
+- All pass: header `eval: ok`.
+- Otherwise: header `eval: <passed>/<total> cases passed`.
+- Per case in manifest order: `  pass <id>`, `  fail <id>: <reason>`, or `  error <id>: <error>`.
+- Failure reasons join failed assertion descriptions `assertion <type> failed: <value>`
+  and `judge failed: <reason>` with `; `.
+- `-q`/`--quiet` suppresses human stdout; color applies only to human labels (`ok`, `pass`
+  green; `fail`, `error` red) under the same rules as other commands.
+
+### Eval JSON output (`--json`)
+
+Exactly one JSON object followed by a newline:
+
+```json
+{
+  "results": [
+    {
+      "path": "my-skill",
+      "cases": [
+        {
+          "id": "extract-invoice",
+          "passed": true,
+          "output": "The total is 42.00",
+          "assertions": [
+            {"type": "contains", "value": "42.00", "passed": true}
+          ],
+          "judge": {
+            "passed": true,
+            "reason": "matches expected total",
+            "evidence": "output contains 42.00"
+          },
+          "error": ""
+        }
+      ]
+    }
+  ]
+}
+```
+
+`results`, `cases`, and `assertions` are always arrays (`[]` when empty); `judge` is an
+object or `null`; `error` is always a string (`""` on success). Pre-case exit-3 errors
+print `{"results":[]}` with `--json`; exit-2 usage/config errors print nothing to stdout.
+JSON is never colored and is unaffected by `-q`.
+
 ## Non-goals
 
 - Judging skill effectiveness or subjective description quality beyond the spec,
-  heuristic lint checks, lexical corpus checks, and the review rubric.
+  heuristic lint checks, lexical corpus checks, the review rubric, and the configured
+  eval cases.
+- Paired with/without-skill eval runs, repeated trials, eval caching, tool-using agent
+  execution, or verification-script execution.
 - Other LLM/embedding features, auto-fixing skills, remote registries, web docs.
 - License linting/validation (only `license-type` validation exists).
 - Recursive skill discovery, stdin validation, or direct `SKILL.md` file arguments.
@@ -582,6 +724,6 @@ and is unaffected by `-q`.
 ## Development
 
 Tests are requirement-driven (TDD): test names reference requirement/acceptance IDs and
-assert observable behavior at the validator/lint/audit/review/CLI boundaries. See `docs/spec/` for the
+assert observable behavior at the validator/lint/audit/review/eval/CLI boundaries. See `docs/spec/` for the
 intent brief, clarification log, behavioral specification, context map, implementation
 plan, and audit log.

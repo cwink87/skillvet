@@ -440,3 +440,58 @@
 - `mise exec -- golangci-lint run`
 - `mise run test && mise run lint && mise run build`
 - `git status --porcelain`
+
+---
+
+## Follow-up 6 — LLM eval command (`skillcheck eval`)
+
+**Scope:** add a separate single-run LLM behavioral evaluation command. `validate`, `lint`, `audit`, and `review` remain unchanged. Eval reads cases from `<skill>/evals/evals.json` by default (`--evals` overrides), runs each case once against an OpenAI-compatible chat endpoint with the full review bundle in the system message, grades with deterministic assertions plus an LLM judge when `expected_output` is present, and reports pass/fail results. No cache, no script execution, no paired runs or repeat trials.
+
+**Declared file scope:**
+- `internal/skill/eval.go` (new)
+- `internal/skill/eval_test.go` (new)
+- `internal/skill/llm.go` (new; shared provider helper extracted from `review.go`)
+- `internal/skill/review.go` (refactor to use shared provider helper; behavior unchanged)
+- `internal/cli/run.go`
+- `internal/cli/run_test.go`
+- `README.md`
+- `docs/spec/{behavioral-spec,clarification-log,context-map,plan,audit-log}.md`
+
+### Task E-A — Eval core: manifest, inputs, prompts, execution, grading, judge (E1–E6)
+
+**Tests first (`internal/skill/eval_test.go`, must fail before implementation):**
+- `TestE1_Eval_PrerequisitesAndManifestPath`: missing/unparseable skill errors; field errors tolerated; default `evals/evals.json`; `--evals` override; missing/unreadable/invalid manifest errors; no provider call on manifest errors.
+- `TestE2_Eval_ManifestSchema`: required non-empty `cases`; unknown top-level/case/assertion fields rejected; unique non-empty ids; non-empty prompt; expected_output/assertion validation; regex compile; empty assertions without expected_output rejected; input_files shape; case order preserved; error messages identify case/field.
+- `TestE3_Eval_InputFilesAndPrompt`: relative resolution against manifest dir; absolute/escape rejection; missing/dir/non-text errors; per-file 64 KiB and total 256 KiB caps with UTF-8 rune-boundary truncation and `truncated` flag; user message JSON shape; system message contains instruction + review bundle; eval manifest and input files excluded from bundle manifest/content; no absolute skill path; request shape/model/temperature/auth headers.
+- `TestE4_Eval_ExecutionAndProviderErrors`: provider failures (network/timeout/non-2xx/bad envelope/empty content) recorded as case errors and remaining cases continue; config prerequisites; no cache (repeat calls hit provider twice).
+- `TestE5_Eval_AssertionsAndJudge`: contains/not_contains/regex/exact boundaries; all assertions must pass; judge runs only with expected_output and successful execution, including when assertions fail; judge model/request/payload; judge response schema validation; case passes iff assertions and judge pass; judge errors are case errors preserving output/assertions.
+- `TestE6_Eval_ExitCodesAndResults`: result model/order/arrays/judge null/error strings; exit 0 all pass, 1 failures without errors, 3 any case error with precedence over 1; manifest/config error distinctions; deterministic output; no filesystem writes.
+
+**Implementation:** `internal/skill/eval.go` with `EvalOptions`, `EvalResult`, `EvalCaseResult`, `EvalAssertionResult`, `EvalJudgeResult`, `Eval`; strict JSON manifest decoder; input file loader with lexical containment and caps; execution/judge prompts; shared provider helper in `internal/skill/llm.go` used by `review.go` and `eval.go`; assertion/judge evaluation; result assembly.
+
+### Task E-B — Eval CLI and output (E7–E8)
+
+**Tests first (`internal/cli/run_test.go`, must fail before implementation):**
+- `TestE7_Eval_ExitCodes`: all pass 0; assertion fail 1; judge fail 1; missing/extra args 2; unknown flag 2; missing base/model 2; invalid timeout 2; skill missing 3; manifest missing/invalid 3; unreadable API key file 3; case provider/judge error 3; error beats failure 1; `--json` pre-case exit-3 prints `{"results":[]}`; config error stdout empty even with `--json`.
+- `TestE8_Eval_HumanOutput_ExactFormat`: `eval: ok` + pass lines; `eval: P/T cases passed` + pass/fail/error lines; failed assertion reasons in order; judge failed reason; error lines; quiet suppresses human stdout.
+- `TestE8_Eval_JSONOutput_Schema`: `{results:[{path,cases:[{id,passed,output,assertions,judge,error}]}]}`, arrays, judge null/object, error strings, empty results on pre-case errors, no ANSI, one line + newline, `-q` does not suppress JSON.
+- `TestE8_Eval_ConfigAndFlags`: flags override env; `--judge-model` > `SKILLCHECK_LLM_JUDGE_MODEL` > execution model; API key file vs env; `--evals` override; timeout; repeated invocation calls provider twice (no cache); flags order-independent after `eval` and persistent flags before/after.
+- `TestE8_Eval_QuietAndColor`: quiet behavior; FORCE_COLOR/NO_COLOR/--no-color/TTY color rules; JSON/help never colored.
+- `TestE8_Eval_Help`: `eval --help`, `eval -h`, `help eval`; root/concise help list `eval`; content includes flags/env vars/exit codes/URL; help ignores other args.
+- `TestE8_Eval_MissingAndExtraArgsUsage`: stderr error + eval usage + hint, stdout empty, exit 2.
+- `TestE8_Eval_OtherCommandsUnchanged`: validate/lint/audit/review outputs and exit contracts unchanged.
+
+**Implementation:** add `newEvalCmd`, `runEval`, eval human/JSON renderers, `errEvalArgs`, config/env/judge-model resolution, eval manifest path resolution, root/concise help updates.
+
+### Task E-C — Docs and verification
+
+- Update `README.md` with `eval` usage, flags/env vars, exit codes, manifest schema, assertion types, input-file caps, execution/judge request and response schema, output contracts, non-goals (no paired/repeat/cache/scripts).
+- Update `docs/spec/audit-log.md` with approvals, TDD evidence, inventory, verification, measurements.
+
+**Verification commands:**
+- `mise exec -- go test ./...`
+- `mise exec -- go vet ./...`
+- `mise exec -- go build ./...`
+- `mise exec -- golangci-lint run`
+- `mise run test && mise run lint && mise run build`
+- `git status --porcelain`

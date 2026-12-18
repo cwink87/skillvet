@@ -31,6 +31,15 @@
 | Q27 | Ambiguity | Review output/exit contract? | JSON `{results:[{path,findings:[{rubric_id,severity,confidence,evidence,suggestion}]}]}`; human `review: ok|N finding(s)` + `<severity> [rubric_id] (confidence): suggestion (evidence)`; exit 0 advisory, 1 strict findings, 2 usage, 3 input/provider. | Answered |
 | Q28 | Ambiguity | Review caching? | File cache enabled by default under XDG cache, keyed by content hash + prompt version + model + base URL; `--no-cache` disables. | Answered |
 
+| Q29 | Ambiguity | What does `eval` measure? | Skill execution via an OpenAI-compatible chat completion (single-turn, no tools). | Answered |
+| Q30 | Ambiguity | How are eval cases defined? | Default `evals/evals.json` inside the skill directory; `--evals <file>` override; JSON only. | Answered |
+| Q31 | Incompleteness | How are eval outputs graded? | Deterministic assertions plus an LLM judge when `expected_output` is present. | Answered |
+| Q32 | Ambiguity | Eval run/exit contract? | Single run per case; pass/fail: exit 0 all pass, 1 any case fail, 2 usage/config, 3 input/provider; no advisory/strict mode. | Answered |
+| Q33 | Ambiguity | Eval manifest schema? | `{"cases":[{"id","prompt","expected_output"?,"assertions"?,"input_files"?}]}` with assertion types `contains|not_contains|regex|exact`; input files relative to the manifest directory. | Answered |
+| Q34 | Ambiguity | Judge trigger and model? | Judge runs only when `expected_output` is provided; `--judge-model`/`SKILLCHECK_LLM_JUDGE_MODEL` override the execution model, defaulting to `--model`. | Answered |
+| Q35 | Ambiguity | What skill content does the execution model receive? | Full review bundle (manifest + capped content) in the system message. | Answered |
+| Q36 | Ambiguity | Case error handling and output detail? | Continue remaining cases; provider/input error recorded on the case with exit 3 precedence; JSON includes model output, assertion results, and judge result/reason. | Answered |
+
 ## Assumptions (not asked, made explicit)
 
 | ID | Assumption | Rationale |
@@ -79,3 +88,19 @@
 | A42 | Findings dedupe by `(rubric_id,severity,confidence,evidence,suggestion)` and sort by rubric order then evidence, suggestion, severity, confidence. | Deterministic output regardless of model ordering. |
 | A43 | Cache dir `$XDG_CACHE_HOME/skillcheck/review` else `$HOME/.cache/skillcheck/review`; disabled if neither set; key SHA-256 of prompt version/model/normalized base URL/bundle JSON; corrupt entries treated as misses; write errors ignored. | Reproducible, best-effort cache. |
 | A44 | Review human finding lines display the finding severity (`warning` or `info`) as the label; JSON includes severity. | Reflects response schema while matching confirmed warning format. |
+| A45 | Eval manifest unknown fields (top-level, case, assertion) are errors; `cases` must be non-empty; case IDs unique; each case needs non-empty `assertions` or `expected_output`. | Strict schema catches typos and avoids vacuous cases. |
+| A46 | Eval assertions run in manifest order against raw output; all must pass; judge runs whenever `expected_output` exists and execution succeeded, even if assertions fail; case passes only if both pass. | Deterministic grading first; judge gives expected-output judgment even when assertions already failed. |
+| A47 | Eval input files are resolved relative to the manifest directory; absolute/lexically escaping paths rejected; must be readable regular UTF-8 text without NUL; per-file cap 65,536 bytes and total cap 262,144 bytes per case, truncated on UTF-8 rune boundary; per-case input errors are recorded and remaining cases continue. | Safe, bounded, consistent with review bundle caps; case-level errors should not discard other cases. |
+| A48 | Execution bundle uses V3 rules but excludes the resolved eval manifest and resolved case input files from both manifest and content. | Prevents leaking expected outputs, assertions, or input files as skill content. |
+| A49 | Execution system message is an instruction to complete the task using the skill bundle followed by the bundle JSON; user message is compact JSON `{"prompt","input_files"}`; judge user message is compact JSON `{"prompt","expected_output","actual_output"}`. | Deterministic prompt envelopes; no absolute paths or grading metadata sent to execution. |
+| A50 | Judge response must be strict JSON object with required boolean `passed`, non-empty `reason`, and non-empty `evidence`; unknown fields ignored; invalid JSON/schema is a case error. | Validates untrusted judge output deterministically. |
+| A51 | Eval JSON case schema is `{id, passed, output, assertions, judge, error}` with `judge` object or null and `error` always a string (`""` on success); assertions array items `{type,value,passed}`. | Stable machine-readable schema with full output and reasons. |
+| A52 | Eval never caches; every invocation calls provider for each executed request; no filesystem writes. | Evaluation must reflect current model behavior, not stale cache. |
+| A53 | Manifest parse/schema errors abort before provider calls with exit 3; config errors exit 2; per-case input/provider/judge errors continue and exit 3 takes precedence over case failures 1. | Prevents spend on invalid manifests and gives complete diagnostics. |
+| A54 | Default manifest path is `<skill>/evals/evals.json`; relative `--evals` resolves against cwd; input files resolve against manifest directory. | Conventional location plus explicit override. |
+| A55 | Eval execution is single-turn with temperature 0, no tools, no script execution; only the text bundle is sent. | Keeps eval deterministic, safe, and within scope. |
+| A56 | Human output prints every case (`pass`/`fail`/`error`) in manifest order with failure reasons and error messages; full raw output is in JSON only. | Human summary stays concise; JSON preserves diagnostics. |
+| A57 | Input-file `truncated` is true when any bytes were omitted due to per-file or total caps; empty files are not marked truncated. | Explicit truncation signal. |
+| A58 | Eval manifest requires at least one case and at least one grading criterion per case. | Avoids meaningless evals and vacuous passes. |
+| A59 | Judge model precedence: `--judge-model` > `SKILLCHECK_LLM_JUDGE_MODEL` > execution model. | Predictable override behavior. |
+| A60 | Eval pre-case exit-3 errors with `--json` print `{"results":[]}`; exit-2 config/usage errors print nothing to stdout; JSON is never colored and unaffected by `-q`. | Consistent machine-output contract and stdout/stderr separation. |

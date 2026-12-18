@@ -44,10 +44,13 @@
 | `internal/skill/lint_test.go` | requirement tests `TestL*_*` | Fail-to-pass acceptance tests for lint heuristics and prerequisites | AC23–AC28 |
 | `internal/skill/audit.go` | `Audit(paths []string) AuditResult`, `AuditFinding`, `AuditInputError` | Separate corpus audit layer: path dedupe, duplicate name, metadata conflict, description duplicate/similarity, trigger phrase overlap | C1–C6 |
 | `internal/skill/audit_test.go` | requirement tests `TestC*_*` | Fail-to-pass acceptance tests for corpus audit checks | AC30–AC34 |
-| `internal/skill/review.go` | `Review(path string, opts ReviewOptions) ReviewResult`, `ReviewFinding` | Opt-in LLM review: bundle builder, prompt/rubric, OpenAI-compatible HTTP client, response validation, cache | V1–V6 |
+| `internal/skill/review.go` | `Review(path string, opts ReviewOptions) ReviewResult`, `ReviewFinding` | Opt-in LLM review: bundle builder, prompt/rubric, response validation, cache; uses shared provider helper | V1–V6 |
 | `internal/skill/review_test.go` | requirement tests `TestV*_*` | Fail-to-pass acceptance tests for bundle/request/response/cache/provider | AC36–AC40 |
-| `internal/cli/run.go` | `Run(args []string, opts Options) int` | Command dispatch, help/version, flags, human/JSON output, color/quiet, exit-code aggregation; add `lint` command and dedicated lint renderers | R11–R15, L7–L8 |
-| `internal/cli/run_test.go` | requirement tests `TestR11_*`…`TestR15_*`, `TestL*_*`, `TestC*_*`, `TestV*_*` | Fail-to-pass acceptance tests for CLI behavior (validate/lint/audit unchanged + review command) | AC12–AC18, AC29, AC35, AC41 |
+| `internal/skill/llm.go` | shared chat-completions helper (`chatMessage`, `postChatCompletion`, endpoint normalization) | Shared OpenAI-compatible request/auth/timeout/error handling for review and eval; extracted from `review.go` without changing review behavior | V2, E4 |
+| `internal/skill/eval.go` | `Eval(path string, opts EvalOptions) EvalResult`, `EvalOptions`, `EvalCaseResult`, `EvalAssertionResult`, `EvalJudgeResult` | Single-run LLM behavioral eval: manifest/schema validation, input files, prompt/bundle, execution, assertions, judge, case results | E1–E6 |
+| `internal/skill/eval_test.go` | requirement tests `TestE1_*`…`TestE6_*` | Fail-to-pass acceptance tests for manifest/inputs/prompt/provider/grading/exit results | AC42–AC47 |
+| `internal/cli/run.go` | `Run(args []string, opts Options) int` | Command dispatch, help/version, flags, human/JSON output, color/quiet, exit-code aggregation; add `eval` command, flags, config/env resolution, dedicated eval renderers | R11–R15, E7–E8 |
+| `internal/cli/run_test.go` | requirement tests `TestR11_*`…`TestR15_*`, `TestL*_*`, `TestC*_*`, `TestV*_*`, `TestE*_*` | Fail-to-pass acceptance tests for CLI behavior (validate/lint/audit/review unchanged + eval command) | AC12–AC18, AC29, AC35, AC41, AC48–AC50 |
 | `cmd/skillcheck/main.go` | `main` | Wire `os.Args`, stdout/stderr, env, TTY detection into `cli.Run` | R13, R14 |
 | `README.md` | docs | Usage, exit codes, output contracts, rule/warning codes, non-goals | R17 |
 
@@ -63,3 +66,4 @@
 - Spec says `1-500 characters` for compatibility; reference only enforces max. Resolved: enforce 1–500 (Q/A4).
 - Spec's recommendations are partly subjective; resolved: only objective warnings (Q8, A6, A7).
 - Reference CLI sends validation errors to stderr and supports file paths; resolved: reports to stdout and directories only (Q9, Q11).
+- Research doc recommends `evals/evals.json` with prompts/expected outputs/assertions and mentions paired/repeated trials; resolved for eval v1: default `evals/evals.json` with `--evals` override, deterministic assertions + optional LLM judge, single run pass/fail, no cache; paired/repeat trials deferred (Q29–Q36, A45–A60).

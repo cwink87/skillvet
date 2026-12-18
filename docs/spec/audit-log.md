@@ -373,3 +373,67 @@ all pass; build wrote ./skillcheck
 - **Functional correctness:** 157/157 top-level tests pass; AC1–AC41 covered.
 - **Regressions:** 0 existing tests weakened; validate/lint/audit output/exit contracts unchanged.
 - **Human calibration:** predicted all tests pass after implementation; actual 157/157 pass, 0 failures.
+
+## Follow-up 6 — LLM eval command (`skillcheck eval`)
+
+**Approvals:** Clarification Q29–Q36 answered; eval spec (E1–E8, AC42–AC50, assumptions A45–A60) and Follow-up 6 plan approved by user before implementation.
+
+### TDD evidence
+
+1. **Task E-A (eval core):** Added `internal/skill/eval_test.go` first; `mise exec -- go test ./internal/skill` failed with undefined `skill.Eval`/`skill.EvalOptions`. Implemented `internal/skill/eval.go` and shared provider helper `internal/skill/llm.go` (with `review.go` refactored to use it); fixed test fixture paths for manifest-relative input files and a `not_contains` assertion fixture. Tests passed.
+2. **Task E-B (eval CLI):** Appended `TestE7_*`/`TestE8_*` tests to `internal/cli/run_test.go` first; `mise exec -- go test ./internal/cli` failed with `unknown command "eval"` / `unknown flag: --base-url`. Implemented `newEvalCmd`, `runEval`, eval human/JSON renderers, config/env/judge-model resolution, `errEvalArgs`, root/concise help updates; tests passed.
+3. **Task E-C (docs):** Extended `TestR17_README_CoversRequiredTopics` with eval topics first; failed (`README.md missing "skillcheck eval"`). Updated `README.md`; test passed.
+
+### Changes
+
+- `internal/skill/llm.go` (new) — shared OpenAI-compatible chat-completions request helper (`normalizeChatEndpoint`, `postChatCompletion`, chat request/response types); used by review and eval with unchanged review behavior.
+- `internal/skill/review.go` — refactored `callReviewProvider` to use shared provider helper; removed duplicated HTTP/chat types; review output/exit contracts unchanged.
+- `internal/skill/eval.go` (new) — `EvalOptions`, `EvalResult`, `EvalCaseResult`, `EvalAssertionResult`, `EvalJudgeResult`, `Eval`; strict manifest parsing, input-file loading/caps, bundle exclusion, execution/judge prompts, assertions, judge validation, case results.
+- `internal/skill/eval_test.go` (new) — requirement tests `TestE1_*`…`TestE6_*`.
+- `internal/cli/run.go` — `eval` command, flags (`--evals`, `--base-url`, `--model`, `--judge-model`, `--api-key-file`, `--timeout`), env fallbacks, eval human/JSON output, eval help/concise help, `errEvalArgs`; validate/lint/audit/review unchanged.
+- `internal/cli/run_test.go` — `TestE7_*`/`TestE8_*` CLI tests plus extended README topic test.
+- `README.md` — eval usage, flags/env vars, exit codes, manifest schema, input-file caps, execution/judge behavior, human/JSON output, non-goals.
+- `docs/spec/{behavioral-spec,clarification-log,context-map,plan,audit-log}.md` — spec/plan/audit updates.
+
+### Verification evidence
+
+```text
+$ mise exec -- go test -count=1 ./...
+ok  	github.com/cwink/skillcheck/internal/cli	0.492s
+ok  	github.com/cwink/skillcheck/internal/skill	0.633s
+
+$ mise exec -- go vet ./...
+(no output, exit 0)
+
+$ mise exec -- go build ./...
+(no output, exit 0)
+
+$ mise exec -- golangci-lint run
+0 issues.
+
+$ mise run test && mise run lint && mise run build
+all pass; build wrote ./skillcheck
+```
+
+- Test count: 172 top-level `--- PASS` tests, 0 failures.
+- Smoke: `eval --help` shows flags, env vars, and exit codes; HTTP behavior covered by `httptest` tests (execution/judge request shape, auth header, timeout, manifest/schema validation, input caps, bundle exclusion, assertions, judge validation, no caching).
+- File inventory: modified/added files match declared Follow-up 6 scope (`internal/skill/{eval.go,eval_test.go,llm.go,review.go}`, `internal/cli/{run.go,run_test.go}`, `README.md`, `docs/spec/*`). Pre-existing untracked `.editorconfig`, `.gitattributes`, `NOTES.md`, `.agents/`, research docs, and deleted root research file untouched.
+
+### Follow-up 6 requirement evidence
+
+| Requirement | Tests |
+|-------------|-------|
+| E1 | `TestE1_Eval_PrerequisitesAndManifestPath` |
+| E2 | `TestE2_Eval_ManifestSchema` |
+| E3 | `TestE3_Eval_InputFilesAndPrompt` |
+| E4 | `TestE4_Eval_ExecutionAndProviderErrors` |
+| E5 | `TestE5_Eval_AssertionsAndJudge` |
+| E6 | `TestE6_Eval_ExitCodesAndResults` |
+| E7 | `TestE7_Eval_ExitCodes` |
+| E8 | `TestE8_Eval_HumanOutput_ExactFormat`, `TestE8_Eval_JSONOutput_Schema`, `TestE8_Eval_ConfigAndFlags`, `TestE8_Eval_QuietAndColor`, `TestE8_Eval_Help`, `TestE8_Eval_MissingAndExtraArgsUsage`, `TestE8_Eval_FlagsOrderIndependent`, `TestE8_Eval_OtherCommandsUnchanged` |
+
+### Updated measurements
+
+- **Functional correctness:** 172/172 top-level tests pass; AC1–AC50 covered.
+- **Regressions:** 0 existing tests weakened; validate/lint/audit/review output/exit contracts unchanged.
+- **Human calibration:** predicted all tests pass after implementation; actual 172/172 pass, 0 failures.

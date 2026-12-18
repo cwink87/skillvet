@@ -1,8 +1,8 @@
 # Behavioral Specification — skillcheck
 
-**Scope:** `skillcheck` validates Agent Skills directories against the complete `agentskills.io` specification (hard requirements = errors; selected recommendations = warnings), provides a separate advisory heuristic lint layer via `skillcheck lint`, provides corpus-level checks via `skillcheck audit`, provides opt-in LLM-assisted rubric review via `skillcheck review`, and exposes a clig.dev-compliant CLI.
+**Scope:** `skillcheck` validates Agent Skills directories against the complete `agentskills.io` specification (hard requirements = errors; selected recommendations = warnings), provides a separate advisory heuristic lint layer via `skillcheck lint`, provides corpus-level checks via `skillcheck audit`, provides opt-in LLM-assisted rubric review via `skillcheck review`, provides single-run LLM behavioral evaluation via `skillcheck eval`, and exposes a clig.dev-compliant CLI.
 
-**Non-goals:** subjective skill-quality evaluation, LLM/network review, auto-fix, license linting, network access, recursive skill discovery, stdin input, direct `SKILL.md` file arguments, interactive prompts, progress UI.
+**Non-goals:** auto-fix, license linting, embeddings, remote registries, web documentation, recursive skill discovery, stdin input, direct `SKILL.md` file arguments, interactive prompts, progress UI, tool-using agent execution, paired with/without-skill eval runs, repeated eval trials, and eval caching. `validate`, `lint`, and `audit` perform no network access.
 
 ## Functional requirements
 
@@ -473,15 +473,131 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 - V8.6 Help/version never call the provider. `skillcheck help review`, `skillcheck review --help`, and `-h` show review help including usage, examples, flags (`--strict`, `--base-url`, `--model`, `--api-key-file`, `--timeout`, `--no-cache`, `--json`, `-q/--quiet`, `--no-color`, `-h/--help`), env vars, exit codes, and support URL.
 - V8.7 Root help/concise help list the `review` command. Missing/extra review paths print an error and concise review usage to stderr, stdout empty, exit `2`. Unknown commands/flags follow R13 behavior.
 
+### E1 — Inputs and prerequisites
+
+- E1.1 `eval` accepts exactly one positional skill directory path. Missing or extra arguments are usage errors (exit `2`).
+- E1.2 The path must exist, be a directory, contain a readable `SKILL.md`, and have parseable frontmatter framing/YAML mapping (same parser as `validate`/`review`). Field-level validation errors do not block eval.
+- E1.3 Eval manifest path: `<skillDir>/evals/evals.json` by default. `--evals <file>` overrides it; a relative `--evals` path is resolved relative to the process working directory.
+- E1.4 The manifest must exist, be a readable regular file, and contain valid UTF-8 JSON. Manifest parse/schema errors abort before any provider call, print `error: <message>` to stderr, and exit `3` (precedence over case failures). With `--json`, stdout is `{"results":[]}` plus newline; human stdout is empty.
+- E1.5 Input files referenced by a case are resolved relative to the manifest file's directory and validated per case at execution time; an input-file error is recorded on that case and remaining cases continue.
+
+### E2 — Eval manifest schema
+
+- E2.1 Top-level JSON must be an object with a required, non-empty `cases` array. Unknown top-level fields are errors. Each case must be an object.
+- E2.2 Case fields:
+  - `id`: required non-empty string (not whitespace-only); must be unique within the manifest (exact string comparison). Preserve order.
+  - `prompt`: required non-empty string (not whitespace-only).
+  - `expected_output`: optional; if present must be a non-empty string (not whitespace-only).
+  - `assertions`: optional array of objects with `type` in `contains`, `not_contains`, `regex`, `exact` and non-empty string `value`. `regex` values must compile with Go's regexp syntax. Unknown assertion fields are errors.
+  - `input_files`: optional array of non-empty relative path strings. Unknown case fields are errors.
+  - At least one grading criterion is required: non-empty `assertions` or present `expected_output`.
+- E2.3 Assertion and input-file arrays preserve manifest order. Cases execute sequentially in manifest order.
+- E2.4 Schema errors identify the case index/id and field where applicable.
+
+### E3 — Eval inputs, prompt, and execution bundle
+
+- E3.1 Each input file path must be relative (not absolute), must not escape the manifest directory lexically after cleaning (`..` or `../...`), and must exist as a readable regular file. Missing, unreadable, directory, escaping, or absolute input-file paths are case errors.
+- E3.2 Input files must be text: valid UTF-8 with no NUL byte. Non-text input files are case errors.
+- E3.3 Input files are included in manifest order with per-file cap 65,536 bytes and total cap 262,144 bytes per case; truncate on a UTF-8 rune boundary. `truncated` is true when any bytes of the file were omitted (per-file or total cap).
+- E3.4 The execution system message contains instructions to complete the user's task using the provided skill bundle and return only the final answer, followed by the review bundle JSON from V3.1–V3.4 built from the skill root, except that the resolved eval manifest file and all resolved case input files are excluded from the bundle manifest and content (so expected outputs, assertions, and input files are not exposed as skill content).
+- E3.5 The execution user message is compact JSON `{"prompt":"...","input_files":[{"path":"...","content":"...","truncated":false}]}`. `input_files` is always an array (`[]` when none), paths are slash-normalized manifest-relative paths, and the message contains no expected_output, assertions, judge configuration, or absolute paths.
+- E3.6 No skill script is executed; only the text bundle is sent to the model.
+
+### E4 — Provider configuration, execution, and judge requests
+
+- E4.1 Provider is an OpenAI-compatible HTTP chat completions endpoint with the same base URL/API-key/timeout behavior as V2.2–V2.6, plus:
+  - `--judge-model` (env `SKILLCHECK_LLM_JUDGE_MODEL`) overrides the model used for judging; if neither is set, the execution model is used.
+  - `--evals <file>` overrides the manifest path.
+  - There is no `--strict` and no caching flag.
+- E4.2 Flags override env vars; API key file content (trimmed) overrides `SKILLCHECK_LLM_API_KEY`; if no key is configured, no `Authorization` header is sent. Missing base URL or model is a configuration error (stderr, stdout empty, exit `2`). Unreadable `--api-key-file` is an input error (stderr, exit `3`; with `--json`, `{"results":[]}`). Invalid or non-positive `--timeout` is a usage error (exit `2`).
+- E4.3 Each execution request is `POST` to the normalized `/chat/completions` endpoint with JSON `{"model":"<execution model>","temperature":0,"messages":[{"role":"system","content":"..."},{"role":"user","content":"..."}]}`, `Content-Type: application/json`, and optional `Authorization: Bearer <key>`.
+- E4.4 Execution provider failures (network error, timeout, non-2xx status, invalid JSON envelope, missing/empty `choices[0].message.content`) are case errors; remaining cases continue.
+- E4.5 When a case has `expected_output` and execution succeeded, run the LLM judge using the judge model (E4.1) and the same endpoint/key/timeout. Judge system prompt instructs the model to compare the actual output to the expected output for the prompt and return only strict JSON `{"passed": true|false, "reason": "...", "evidence": "..."}` with no markdown fences. Judge user message is compact JSON `{"prompt":"...","expected_output":"...","actual_output":"..."}`.
+- E4.6 Judge response must be a JSON object with required boolean `passed`, non-empty string `reason`, and non-empty string `evidence`; unknown extra fields are ignored. Invalid JSON/schema is a case error.
+- E4.7 Eval never reads or writes a cache; every invocation calls the provider for each executed request.
+
+### E5 — Grading and case errors
+
+- E5.1 Deterministic assertions are evaluated in manifest order against the raw execution output:
+  - `contains`: substring present;
+  - `not_contains`: substring absent;
+  - `regex`: Go regexp matches;
+  - `exact`: byte-for-byte equality.
+  All assertions must pass.
+- E5.2 The judge runs whenever `expected_output` is present and execution succeeded, even if deterministic assertions failed. A case passes iff all deterministic assertions pass and (when run) `judge.passed` is true.
+- E5.3 Case error behavior:
+  - input-file error: no provider calls for that case; `passed: false`, `output: ""`, `assertions: []`, `judge: null`, non-empty `error`;
+  - execution error: no judge; `passed: false`, `output: ""`, `assertions: []`, `judge: null`, non-empty `error`;
+  - judge error: preserve `output` and evaluated `assertions`; `passed: false`, `judge: null`, non-empty `error`.
+- E5.4 All cases are attempted after case errors; cases run in manifest order.
+
+### E6 — Eval exit codes
+
+- `0`: eval ran and every case passed.
+- `1`: eval ran with no case errors and at least one case failed an assertion or judge.
+- `2`: usage/configuration error (missing/extra paths, unknown flag, missing base URL/model, invalid timeout).
+- `3`: prerequisite/input/provider error (skill prerequisite failure, manifest missing/unreadable/invalid, unreadable API key file, or any case error); takes precedence over exit `1`.
+- Help and version requests exit `0`.
+
+### E7 — Eval JSON output
+
+- E7.1 `--json` writes exactly one JSON object plus newline:
+  ```json
+  {
+    "results": [
+      {
+        "path": "my-skill",
+        "cases": [
+          {
+            "id": "basic",
+            "passed": true,
+            "output": "the model response",
+            "assertions": [
+              {"type": "contains", "value": "foo", "passed": true}
+            ],
+            "judge": {
+              "passed": true,
+              "reason": "matches expected output",
+              "evidence": "output contains the expected value"
+            },
+            "error": ""
+          }
+        ]
+      }
+    ]
+  }
+  ```
+- E7.2 `results`, `cases`, and `assertions` are always arrays (`[]` when empty). `judge` is an object or `null`. `error` is always a string (`""` on success; non-empty on case error).
+- E7.3 Pre-case exit-3 errors (skill prerequisite, manifest, unreadable API key file) print `{"results":[]}` with `--json`; exit-2 usage/config errors print nothing to stdout. No ANSI in JSON; `-q` does not suppress JSON.
+- E7.4 Output is deterministic for identical provider responses and manifest order; no timestamps.
+
+### E8 — Eval human output, color, help, and CLI
+
+- E8.1 Human output:
+  - all cases pass: header `eval: ok`;
+  - otherwise: header `eval: <passed>/<total> cases passed`;
+  - one line per case in manifest order:
+    - pass: `  pass <id>`;
+    - fail: `  fail <id>: <reason>`;
+    - error: `  error <id>: <error>`;
+  - `<reason>` joins failed assertion descriptions `assertion <type> failed: <value>` and, when the judge failed, `judge failed: <reason>` with `; `.
+- E8.2 `-q/--quiet` suppresses human-readable stdout; exit codes and stderr errors remain.
+- E8.3 Color applies only to human labels (`ok`, `pass` green; `fail`, `error` red) under the same color-enable rules as R14.5; JSON/help/version are never colored.
+- E8.4 Help/version never call the provider. `skillcheck help eval`, `skillcheck eval --help`, and `-h` show eval help including usage, examples, flags (`--evals`, `--base-url`, `--model`, `--judge-model`, `--api-key-file`, `--timeout`, `--json`, `-q/--quiet`, `--no-color`, `-h/--help`), env vars, exit codes, and support URL.
+- E8.5 Root help/concise help list the `eval` command. Missing/extra eval paths print an error and concise eval usage to stderr, stdout empty, exit `2`. Unknown commands/flags follow R13 behavior. Eval-local flags and the path are order-independent after the `eval` subcommand; persistent flags work before/after the subcommand; `--` terminates flag parsing.
+- E8.6 `validate`, `lint`, `audit`, and `review` output and exit contracts remain unchanged.
+
+
 ## Behavioral obligations
 
 ### Constraints
-- No network access; no filesystem writes; no execution of skill content or bundled scripts.
+- `validate`, `lint`, and `audit` perform no network access and no filesystem writes; `review` performs opt-in network calls and best-effort cache writes; `eval` performs opt-in network calls and no filesystem writes.
+- Never execute skill content, bundled scripts, or verification commands; read-only apart from the review cache.
 - File-reference existence checks never stat paths outside the skill root (absolute and escaping targets are warned without stat).
 - Only existing local Markdown files inside the skill root are read for nested reference traversal; non-Markdown targets are never parsed.
 - ASCII-only skill names; exact directory-name match; no normalization.
 - Corpus audit uses only deterministic lexical analysis of parsed names, metadata, and descriptions; no embeddings or LLM calls.
-- `validate`, `lint`, and `audit` are independent commands; audit findings never alter validate/lint output or exit codes.
+- `validate`, `lint`, `audit`, `review`, and `eval` are independent commands; later commands never alter earlier commands' output or exit codes.
 - Hard spec requirements are errors; selected recommendations are warnings; warnings never fail validation.
 
 ### Invariants
@@ -489,7 +605,8 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 - `valid == (len(errors) == 0 && !ioFailure)`; overall `valid` is the conjunction of result validity.
 - Exit code precedence: usage `2` (before validation) > I/O `3` > validation `1` > valid `0`.
 - Finding codes are stable identifiers; messages are human-readable.
-- Output contains no timestamps and is deterministic for identical input/environment.
+- Output contains no timestamps and is deterministic for identical input/environment and provider responses.
+- Eval case results preserve manifest order; every case is attempted unless a pre-case prerequisite/manifest/config error aborts the run.
 
 ### Negative requirements
 - Must not treat warnings as errors or non-zero exit.
@@ -507,6 +624,12 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 - Must not treat audit findings as failures without `--strict`.
 - Must not recursively discover skills in `audit`; each positional path is one skill directory.
 - Must not use embeddings/LLM/network for description similarity or trigger extraction.
+- Must not expose the eval manifest, expected outputs, assertions, or input files as skill bundle content to the execution model.
+- Must not call the judge when `expected_output` is absent or execution failed.
+- Must not cache eval responses or skip provider calls on repeat invocation.
+- Must not execute skill scripts or verification commands during eval.
+- Must not accept absolute or escaping input-file paths in eval manifests.
+- Must not stop remaining eval cases after a case-level input/provider error; exit `3` must take precedence over case failures.
 
 ### Edge cases
 - Empty body allowed; empty frontmatter is `frontmatter-not-mapping`; unclosed frontmatter; CRLF; duplicate YAML keys; frontmatter containing `---` only as delimiter.
@@ -520,20 +643,27 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 - Duplicate paths are validated and reported each time.
 - Duplicate identical reference warnings are deduplicated.
 - Paths beginning with `-` work after `--`.
+- Eval manifest schema boundaries: empty `cases`, duplicate/whitespace-only IDs, missing/empty prompt, empty expected_output, unknown fields, empty assertion value, invalid regex, empty assertions with no expected_output, absolute/escaping/missing/non-text input files.
+- Eval input-file caps at 65,536 bytes/file and 262,144 bytes total per case with UTF-8 rune-boundary truncation.
+- Eval judge runs when expected_output exists even if assertions fail; judge passes/fails with strict JSON; judge schema failure is a case error.
+- Eval pre-case input error with `--json` prints `{"results":[]}`; config error exits `2` with empty stdout.
 
 ### Tie-breaking rules
 - Unknown fields sorted lexicographically; metadata violations sorted by rendered key; reference warnings in depth-first document order with dedupe by `(code, source, target)`; referenced-file size warnings before that file's reference warnings; errors before warnings in human output; results in argument order.
+- Eval results preserve manifest case order and input-file order; assertion failures and judge reasons are reported in that order; JSON cases/assertions are always arrays; exit precedence is `2` > `3` > `1` > `0`.
 
 ### Exception and error handling
 - Missing path / non-directory / unreadable `SKILL.md` are reported per-path findings with `valid: false` and I/O failure status; they do not abort other paths.
 - Usage errors print to stderr with a corrective hint where possible and exit `2`.
 - If both I/O and validation failures occur, exit `3`.
 - Unexpected internal errors produce a short stderr message and exit `2`.
+- Eval manifest parse/schema failures abort before provider calls with exit `3`; per-case input/provider/judge errors are recorded on the case, remaining cases continue, and the overall exit is `3` (precedence over case failures `1`).
+- Eval config errors (missing base URL/model, invalid timeout) print to stderr, print nothing to stdout even with `--json`, and exit `2`.
 
 ## Non-functional requirements
 
-- **Performance:** validation is linear in `SKILL.md` size plus total traversed referenced Markdown size; each referenced Markdown file is parsed at most once; typical skill validates well under 100 ms; no network.
-- **Security:** never execute or source skill content/scripts; read-only; no shell invocation; reference/script stat/read confined to the skill root; no secrets/env beyond color variables.
+- **Performance:** validation is linear in `SKILL.md` size plus total traversed referenced Markdown size; each referenced Markdown file is parsed at most once; typical skill validates well under 100 ms; no network for validate/lint/audit. Eval performs one execution request per case plus one judge request per case with expected_output, sequentially, with no caching.
+- **Security:** never execute or source skill content/scripts; no shell invocation; reference/script stat/read confined to the skill root; eval input-file reads are lexically confined to the manifest directory; eval execution bundle excludes the manifest and input files; API keys come from env or a key file, never flags; no secrets/env beyond provider/color variables.
 - **Maintainability:** stable finding codes, deterministic ordering, pure validation boundary, requirement-linked tests, single documented output schema.
 - **Portability:** single static Go binary; LF/CRLF input; Linux/macOS/Windows path handling.
 - **CLI quality:** follows clig.dev basics: help on `-h`/`--help`, concise help on missing args, stdout/stderr separation, standard flag names, order-independent flags, `--` terminator, no catch-all/abbreviations, `NO_COLOR`/`TERM=dumb`/`--no-color` color handling, exit-code mapping, support URL in help.
@@ -584,9 +714,19 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 | AC40 | V6 | Cache default dir/key, hit skips HTTP, corrupt treated miss, --no-cache disables, write errors ignored. |
 | AC41 | V7, V8 | Review CLI: advisory 0, strict 1, usage/config 2, input/provider 3 precedence; human/JSON schema exact; quiet/color; help; flags order-independent; missing/extra args usage; validate/lint/audit unchanged. |
 
+| AC42 | E1 | Eval prerequisites: one path, parseable skill, field errors tolerated; default `evals/evals.json` and `--evals` override; missing/unreadable/invalid manifest exits 3 with empty JSON results; no provider calls before manifest validation. |
+| AC43 | E2 | Manifest schema: required non-empty `cases`, unique non-empty ids, required prompt, optional expected_output/assertions/input_files, unknown fields rejected, assertion types/regex validation, at least one grading criterion, manifest order preserved. |
+| AC44 | E3 | Input files: relative resolution, absolute/escape rejection, missing/non-text errors, per-file/total caps and rune-boundary truncation; user JSON shape; system bundle excludes manifest/input files and absolute paths; no script execution. |
+| AC45 | E4 | Provider config: flags/env precedence, judge-model fallback, API key file/env/no header, endpoint normalization, request shape/temperature/headers, timeout, missing base/model exit 2, unreadable key exit 3, no caching. |
+| AC46 | E5 | Assertions: contains/not_contains/regex/exact boundaries, all must pass; judge runs only when expected_output exists and execution succeeded, even if assertions fail; judge request/payload/schema; case passes only when assertions and judge pass; case errors continue. |
+| AC47 | E6 | Exit codes: 0 all pass, 1 any case fail without errors, 2 usage/config, 3 pre-case or case input/provider/judge error with precedence over 1; help/version 0. |
+| AC48 | E7 | Eval JSON: `{results:[{path,cases:[{id,passed,output,assertions,judge,error}]}]}`, arrays, judge null/object, error string, empty results on pre-case exit-3 errors, no ANSI, one line newline, quiet unaffected. |
+| AC49 | E8 | Eval human output: `eval: ok` / `eval: P/T cases passed` with pass/fail/error lines and reasons; quiet/color behavior; help/root/concise help content and usage errors. |
+| AC50 | E8.6 | `validate`, `lint`, `audit`, and `review` outputs/exit contracts unchanged after eval implementation. |
+
 ## Assumptions
 
-See `clarification-log.md` assumptions A1–A44.
+See `clarification-log.md` assumptions A1–A60.
 
 ## Glossary
 
@@ -617,3 +757,8 @@ See `clarification-log.md` assumptions A1–A44.
 - **Review finding:** LLM rubric result with `rubric_id`, `severity` (`warning|info`), `confidence`, `evidence`, and `suggestion`.
 - **Review bundle:** Manifest plus capped UTF-8 content of `SKILL.md`, referenced Markdown, and script text files sent to the provider.
 - **Review cache:** XDG cache of validated provider findings keyed by prompt version, model, normalized base URL, and bundle JSON.
+- **Eval case:** One entry in the eval manifest with `id`, `prompt`, optional `expected_output`, `assertions`, and `input_files`.
+- **Eval assertion:** Deterministic output check of type `contains`, `not_contains`, `regex`, or `exact` with a value.
+- **Eval judge:** LLM call comparing actual output to `expected_output`, returning `{passed, reason, evidence}`.
+- **Eval manifest:** JSON file (`evals/evals.json` by default) containing the `cases` array.
+- **Eval input file:** Text file referenced by a case, resolved relative to the eval manifest directory and included in the user message.
