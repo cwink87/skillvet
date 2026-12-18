@@ -1,6 +1,6 @@
-# Behavioral Specification — skillcheck
+# Behavioral Specification — skillvet
 
-**Scope:** `skillcheck` validates Agent Skills directories against the complete `agentskills.io` specification (hard requirements = errors; selected recommendations = warnings), provides a separate advisory heuristic lint layer via `skillcheck lint`, provides corpus-level checks via `skillcheck audit`, provides opt-in LLM-assisted rubric review via `skillcheck review`, provides single-run LLM behavioral evaluation via `skillcheck eval`, and exposes a clig.dev-compliant CLI.
+**Scope:** `skillvet` validates Agent Skills directories against the complete `agentskills.io` specification (hard requirements = errors; selected recommendations = warnings), provides a separate advisory heuristic lint layer via `skillvet lint`, provides corpus-level checks via `skillvet audit`, provides opt-in LLM-assisted rubric review via `skillvet review`, provides single-run LLM behavioral evaluation via `skillvet eval`, and exposes a clig.dev-compliant CLI.
 
 **Non-goals:** auto-fix, license linting, embeddings, remote registries, web documentation, recursive skill discovery, stdin input, direct `SKILL.md` file arguments, interactive prompts, progress UI, tool-using agent execution, eval caching, and verification scripts without explicit opt-in. `validate`, `lint`, and `audit` perform no network access.
 
@@ -8,7 +8,7 @@
 
 ### R1 — Path and directory structure
 
-- R1.1 `skillcheck validate` accepts one or more positional paths; each path is a skill directory. Input order is preserved. No recursion or discovery is performed.
+- R1.1 `skillvet validate` accepts one or more positional paths; each path is a skill directory. Input order is preserved. No recursion or discovery is performed.
 - R1.2 A path that does not exist produces error code `path-not-found` and is an **I/O failure**.
 - R1.3 A path that exists but is not a directory produces error code `path-not-directory` and is an **I/O failure**.
 - R1.4 A skill directory must contain a file named exactly `SKILL.md` (case-sensitive). If absent (including when only `skill.md` exists), produce `skill-md-missing` as a **validation failure**; the message mentions `SKILL.md` (and, when `skill.md` exists, suggests renaming it).
@@ -132,21 +132,21 @@
 ### R13 — Commands, flags, help, version
 
 - R13.1 Commands are `validate` and `help`; there is no catch-all default subcommand and no `completion` command.
-  - `skillcheck ./my-skill` → unknown command error, exit `2`.
-  - Arbitrary abbreviations (`skillcheck val ./my-skill`) are rejected as unknown commands, exit `2`.
+  - `skillvet ./my-skill` → unknown command error, exit `2`.
+  - Arbitrary abbreviations (`skillvet val ./my-skill`) are rejected as unknown commands, exit `2`.
   - A close unknown command (edit distance ≤2) includes a suggestion (`Did you mean this? validate`).
-- R13.2 `skillcheck validate <path>...` validates each path.
-- R13.3 `skillcheck --version` prints `skillcheck 0.1.0` (or the build-time version) to stdout and exits `0`. `--version` is a root-level flag.
-- R13.4 `skillcheck` with no arguments prints concise help to stdout and exits `2`.
+- R13.2 `skillvet validate <path>...` validates each path.
+- R13.3 `skillvet --version` prints `skillvet 0.1.0` (or the build-time version) to stdout and exits `0`. `--version` is a root-level flag.
+- R13.4 `skillvet` with no arguments prints concise help to stdout and exits `2`.
 - R13.5 Full help is shown to stdout with exit `0` for:
-  - `skillcheck --help`, `skillcheck -h`, `skillcheck help`;
-  - `skillcheck validate --help`, `skillcheck validate -h`, `skillcheck help validate`.
+  - `skillvet --help`, `skillvet -h`, `skillvet help`;
+  - `skillvet validate --help`, `skillvet validate -h`, `skillvet help validate`.
 - R13.6 `-h`/`--help` appended to any command shows that command's help and ignores other flags/arguments, exiting `0`.
 - R13.7 Concise help includes: program description, usage line, one or two examples, flag summary, and an instruction to pass `--help` for more information.
-- R13.8 Full root help includes: description, usage, examples, command list (`validate`, `help`), flags (`-h/--help`, `--version`), and a support/docs URL (`https://github.com/cwink/skillcheck`).
-- R13.9 Full `validate` help includes: description, usage (`skillcheck validate <path>...`), examples, flags (`--json`, `-q/--quiet`, `--no-color`, `-h/--help`), exit-code summary, and the support/docs URL.
+- R13.8 Full root help includes: description, usage, examples, command list (`validate`, `help`), flags (`-h/--help`, `--version`), and a support/docs URL (`https://github.com/cwink/skillvet`).
+- R13.9 Full `validate` help includes: description, usage (`skillvet validate <path>...`), examples, flags (`--json`, `-q/--quiet`, `--no-color`, `-h/--help`), exit-code summary, and the support/docs URL.
 - R13.10 `validate` accepts `--json`, `-q`/`--quiet`, `--no-color`, `-h`/`--help`; flags are order-independent relative to the subcommand and positional arguments. `--` terminates flag parsing.
-- R13.11 `skillcheck validate` with no paths prints an error and concise usage to stderr, stdout is empty, exit `2`.
+- R13.11 `skillvet validate` with no paths prints an error and concise usage to stderr, stdout is empty, exit `2`.
 - R13.12 Unknown flags print an error to stderr, stdout is empty, exit `2`.
 - R13.13 Help and version never read or validate skill files.
 
@@ -194,9 +194,9 @@
 
 ### R16 — Tooling and quality gates
 
-- R16.1 `mise.toml` pins the Go toolchain (`go = "1.27.4"`) and `golangci-lint = "2.16.0"` and defines tasks `test`, `lint`, `build`. The `build` task produces an executable at `./skillcheck`.
-- R16.2 Go module path is `github.com/cwink/skillcheck`. Code dependencies are Go modules in `go.mod`/`go.sum`, not mise-managed binaries.
-- R16.3 `mise exec -- go test ./...`, `mise exec -- golangci-lint run`, `mise exec -- go vet ./...`, and `mise run build` (producing `./skillcheck`) succeed.
+- R16.1 `mise.toml` pins the Go toolchain (`go = "1.27.4"`) and `golangci-lint = "2.16.0"` and defines tasks `test`, `lint`, `build`. The `build` task produces an executable at `./skillvet`.
+- R16.2 Go module path is `github.com/cwink/skillvet`. Code dependencies are Go modules in `go.mod`/`go.sum`, not mise-managed binaries.
+- R16.3 `mise exec -- go test ./...`, `mise exec -- golangci-lint run`, `mise exec -- go vet ./...`, and `mise run build` (producing `./skillvet`) succeed.
 - R16.4 Tests are requirement-driven: test names reference requirement/acceptance IDs and assert observable behavior at the validator/CLI boundaries, not internal implementation details. Each acceptance test fails before its implementation and passes after.
 
 ### R17 — Documentation
@@ -205,11 +205,11 @@
 
 ## Lint layer (heuristics; separate from validation)
 
-`skillcheck lint` is a separate advisory heuristic layer. It does not emit validation errors or change `validate` behavior, output, or exit codes.
+`skillvet lint` is a separate advisory heuristic layer. It does not emit validation errors or change `validate` behavior, output, or exit codes.
 
 ### L1 — Inputs and prerequisites
 
-- L1.1 `skillcheck lint` accepts one or more positional skill directory paths; input order is preserved. No recursive discovery or direct `SKILL.md` file arguments.
+- L1.1 `skillvet lint` accepts one or more positional skill directory paths; input order is preserved. No recursive discovery or direct `SKILL.md` file arguments.
 - L1.2 Each path must exist, be a directory, contain a readable `SKILL.md`, and have parseable frontmatter framing/YAML mapping (same parser as `validate`). Field-level validation errors (e.g. name mismatch, missing description) do **not** block linting.
 - L1.3 A prerequisite failure prints `error: <message>` to stderr, omits that path from lint results, continues other paths, and causes exit `3`. Usage errors exit `2`.
 - L1.4 If `description` is absent, non-string, empty, or whitespace-only, description heuristics are skipped. All other heuristics still run on the parsed document.
@@ -272,7 +272,7 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 
 ### L8 — Lint CLI and output
 
-- L8.1 Command: `skillcheck lint <path>...`; flags: `--strict` (lint-local), `--json`, `-q/--quiet`, `--no-color`, `-h/--help`. `--strict` and positional args are order-independent after the `lint` subcommand.
+- L8.1 Command: `skillvet lint <path>...`; flags: `--strict` (lint-local), `--json`, `-q/--quiet`, `--no-color`, `-h/--help`. `--strict` and positional args are order-independent after the `lint` subcommand.
 - L8.2 Human output per successfully linted path:
   - no findings: `<path>: ok`;
   - one finding: `<path>: 1 finding`;
@@ -294,16 +294,16 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
   `findings` is always an array (`[]` when empty). Results are in argument order; prerequisite-failed paths are omitted. No human output or ANSI in JSON. With `-q`, JSON is still printed.
 - L8.4 `-q/--quiet` suppresses human-readable stdout output; exit codes and stderr errors remain.
 - L8.5 Color applies only to human lint labels (`ok`, `warning`) under the same color-enable rules as R14.5; JSON/help/version are never colored.
-- L8.6 Help/version never lint files. `skillcheck help lint`, `skillcheck lint --help`, and `-h` show lint help including usage, examples, flags (`--strict`, `--json`, `-q/--quiet`, `--no-color`, `-h/--help`), exit codes, and support URL.
+- L8.6 Help/version never lint files. `skillvet help lint`, `skillvet lint --help`, and `-h` show lint help including usage, examples, flags (`--strict`, `--json`, `-q/--quiet`, `--no-color`, `-h/--help`), exit codes, and support URL.
 - L8.7 Root help/concise help list the `lint` command. Unknown commands/flags follow the same clig.dev error behavior as R13.
 
-## Corpus audit layer (`skillcheck audit`)
+## Corpus audit layer (`skillvet audit`)
 
-`skillcheck audit` compares multiple skill directories for corpus-level hygiene issues. It is separate from `validate` and `lint`; `validate` and `lint` behavior/output/exit codes are unchanged.
+`skillvet audit` compares multiple skill directories for corpus-level hygiene issues. It is separate from `validate` and `lint`; `validate` and `lint` behavior/output/exit codes are unchanged.
 
 ### C1 — Inputs and prerequisites
 
-- C1.1 `skillcheck audit` accepts one or more positional skill directory paths (no recursive discovery, no direct `SKILL.md` file arguments).
+- C1.1 `skillvet audit` accepts one or more positional skill directory paths (no recursive discovery, no direct `SKILL.md` file arguments).
 - C1.2 Deduplicate paths by cleaned absolute path, keeping the first supplied path as the display label. Input order does not affect finding order.
 - C1.3 Each skill must exist, be a directory, contain a readable `SKILL.md`, and have parseable frontmatter framing/YAML mapping (same parser as `validate`). Field-level validation errors do not block auditing.
 - C1.4 A prerequisite failure prints `error: <message>` to stderr, omits that skill from analysis, continues other paths, and causes exit `3`. Usage errors exit `2`.
@@ -352,7 +352,7 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 
 ### C8 — Audit CLI and output
 
-- C8.1 Command: `skillcheck audit <path>...`; flags: `--strict` (audit-local), `--json`, `-q/--quiet`, `--no-color`, `-h/--help`. `--strict` and positional args are order-independent after the `audit` subcommand.
+- C8.1 Command: `skillvet audit <path>...`; flags: `--strict` (audit-local), `--json`, `-q/--quiet`, `--no-color`, `-h/--help`. `--strict` and positional args are order-independent after the `audit` subcommand.
 - C8.2 Human output:
   - no findings: `audit: ok`;
   - one finding: `audit: 1 finding`;
@@ -375,12 +375,12 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
   `findings` and `skills` are always arrays (`[]` when empty). No human output or ANSI in JSON. With `-q`, JSON is still printed.
 - C8.4 `-q/--quiet` suppresses human-readable stdout output; exit codes and stderr errors remain.
 - C8.5 Color applies only to human audit labels (`ok`, `warning`) under the same color-enable rules as R14.5; JSON/help/version are never colored.
-- C8.6 Help/version never audit files. `skillcheck help audit`, `skillcheck audit --help`, and `-h` show audit help including usage, examples, flags (`--strict`, `--json`, `-q/--quiet`, `--no-color`, `-h/--help`), exit codes, and support URL.
+- C8.6 Help/version never audit files. `skillvet help audit`, `skillvet audit --help`, and `-h` show audit help including usage, examples, flags (`--strict`, `--json`, `-q/--quiet`, `--no-color`, `-h/--help`), exit codes, and support URL.
 - C8.7 Root help/concise help list the `audit` command. Missing audit paths print an error and concise audit usage to stderr, stdout empty, exit `2`. Unknown commands/flags follow R13 behavior.
 
-## LLM review layer (`skillcheck review`)
+## LLM review layer (`skillvet review`)
 
-`skillcheck review <path>` is an opt-in LLM-assisted rubric review. It is separate from `validate`, `lint`, and `audit`, which remain unchanged. No network access occurs unless the user invokes `review` with a configured provider.
+`skillvet review <path>` is an opt-in LLM-assisted rubric review. It is separate from `validate`, `lint`, and `audit`, which remain unchanged. No network access occurs unless the user invokes `review` with a configured provider.
 
 ### V1 — Inputs and prerequisites
 
@@ -392,8 +392,8 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 ### V2 — Provider configuration and request
 
 - V2.1 Provider is an OpenAI-compatible HTTP chat completions endpoint.
-- V2.2 Base URL and model come from flags `--base-url` / `--model`, falling back to env vars `SKILLCHECK_LLM_BASE_URL` / `SKILLCHECK_LLM_MODEL`. Flags override env.
-- V2.3 API key comes from `--api-key-file` (trimmed file content) if provided, otherwise env `SKILLCHECK_LLM_API_KEY`. If neither is set, no `Authorization` header is sent. Secrets are never accepted as flags.
+- V2.2 Base URL and model come from flags `--base-url` / `--model`, falling back to env vars `SKILLVET_LLM_BASE_URL` / `SKILLVET_LLM_MODEL`. Flags override env.
+- V2.3 API key comes from `--api-key-file` (trimmed file content) if provided, otherwise env `SKILLVET_LLM_API_KEY`. If neither is set, no `Authorization` header is sent. Secrets are never accepted as flags.
 - V2.4 Missing base URL or model is a configuration/usage error: stderr message with guidance, stdout empty, exit `2`. Unreadable `--api-key-file` is an input/I/O error: stderr message, exit `3`.
 - V2.5 Endpoint: trim trailing `/` from base URL; if it ends with `/chat/completions`, use as-is, otherwise append `/chat/completions`. `POST` JSON body: `{"model":"...","temperature":0,"messages":[{"role":"system","content":"..."},{"role":"user","content":"..."}]}`. `Authorization: Bearer <key>` when key is non-empty; `Content-Type: application/json`.
 - V2.6 `--timeout` duration defaults to `60s`; non-positive or invalid duration is a usage error (exit `2`). The HTTP request uses this timeout.
@@ -437,7 +437,7 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 ### V6 — Caching
 
 - V6.1 Caching is enabled by default unless `--no-cache` is passed.
-- V6.2 Cache directory: `$XDG_CACHE_HOME/skillcheck/review` when `XDG_CACHE_HOME` is non-empty, else `$HOME/.cache/skillcheck/review` when `HOME` is non-empty; if neither is set, caching is disabled.
+- V6.2 Cache directory: `$XDG_CACHE_HOME/skillvet/review` when `XDG_CACHE_HOME` is non-empty, else `$HOME/.cache/skillvet/review` when `HOME` is non-empty; if neither is set, caching is disabled.
 - V6.3 Cache key: SHA-256 hex of `promptVersion + "\n" + model + "\n" + normalizedBaseURL + "\n" + bundleJSON`. Prompt version `2` invalidates version-1 cache entries. Cache file `<cacheDir>/<key>.json` stores normalized `{"findings":[...]}` JSON with mode `0600`.
 - V6.4 A cache hit skips the HTTP request and uses the validated cached findings. Missing/corrupt/invalid cache entries are treated as misses and overwritten on success. Cache read/write errors are best-effort and never fail review.
 - V6.5 `--no-cache` skips both cache read and write.
@@ -452,7 +452,7 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 
 ### V8 — Review CLI and output
 
-- V8.1 Command: `skillcheck review <path>`; flags: `--strict`, `--base-url`, `--model`, `--api-key-file`, `--timeout`, `--no-cache` (review-local), `--json`, `-q/--quiet`, `--no-color`, `-h/--help`. Local flags and the path are order-independent after the `review` subcommand; persistent flags work before/after the subcommand.
+- V8.1 Command: `skillvet review <path>`; flags: `--strict`, `--base-url`, `--model`, `--api-key-file`, `--timeout`, `--no-cache` (review-local), `--json`, `-q/--quiet`, `--no-color`, `-h/--help`. Local flags and the path are order-independent after the `review` subcommand; persistent flags work before/after the subcommand.
 - V8.2 Human output:
   - no findings: `review: ok`;
   - one finding: `review: 1 finding`;
@@ -480,7 +480,7 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
   `results` and `findings` are always arrays (`[]` when empty). No human output or ANSI in JSON. With `-q`, JSON is still printed.
 - V8.4 `-q/--quiet` suppresses human-readable stdout output; exit codes and stderr errors remain.
 - V8.5 Color applies only to human review labels (`ok`, severity labels) under the same color-enable rules as R14.5; JSON/help/version are never colored.
-- V8.6 Help/version never call the provider. `skillcheck help review`, `skillcheck review --help`, and `-h` show review help including usage, examples, flags (`--strict`, `--base-url`, `--model`, `--api-key-file`, `--timeout`, `--no-cache`, `--json`, `-q/--quiet`, `--no-color`, `-h/--help`), env vars, exit codes, and support URL.
+- V8.6 Help/version never call the provider. `skillvet help review`, `skillvet review --help`, and `-h` show review help including usage, examples, flags (`--strict`, `--base-url`, `--model`, `--api-key-file`, `--timeout`, `--no-cache`, `--json`, `-q/--quiet`, `--no-color`, `-h/--help`), env vars, exit codes, and support URL.
 - V8.7 Root help/concise help list the `review` command. Missing/extra review paths print an error and concise review usage to stderr, stdout empty, exit `2`. Unknown commands/flags follow R13 behavior.
 
 ### E1 — Inputs and prerequisites
@@ -517,10 +517,10 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 ### E4 — Provider configuration, execution, and judge requests
 
 - E4.1 Provider is an OpenAI-compatible HTTP chat completions endpoint with the same base URL/API-key/timeout behavior as V2.2–V2.6, plus:
-  - `--judge-model` (env `SKILLCHECK_LLM_JUDGE_MODEL`) overrides the model used for judging; if neither is set, the execution model is used.
+  - `--judge-model` (env `SKILLVET_LLM_JUDGE_MODEL`) overrides the model used for judging; if neither is set, the execution model is used.
   - `--evals <file>` overrides the manifest path.
   - There is no `--strict` and no caching flag.
-- E4.2 Flags override env vars; API key file content (trimmed) overrides `SKILLCHECK_LLM_API_KEY`; if no key is configured, no `Authorization` header is sent. Missing base URL or model is a configuration error (stderr, stdout empty, exit `2`). Unreadable `--api-key-file` is an input error (stderr, exit `3`; with `--json`, `{"results":[]}`). Invalid or non-positive `--timeout` is a usage error (exit `2`).
+- E4.2 Flags override env vars; API key file content (trimmed) overrides `SKILLVET_LLM_API_KEY`; if no key is configured, no `Authorization` header is sent. Missing base URL or model is a configuration error (stderr, stdout empty, exit `2`). Unreadable `--api-key-file` is an input error (stderr, exit `3`; with `--json`, `{"results":[]}`). Invalid or non-positive `--timeout` is a usage error (exit `2`).
 - E4.3 Each execution request is `POST` to the normalized `/chat/completions` endpoint with JSON `{"model":"<execution model>","temperature":0,"messages":[{"role":"system","content":"..."},{"role":"user","content":"..."}]}`, `Content-Type: application/json`, and optional `Authorization: Bearer <key>`.
 - E4.4 Execution provider failures (network error, timeout, non-2xx status, invalid JSON envelope, missing/empty `choices[0].message.content`) are case errors; remaining cases continue.
 - E4.5 When a case has `expected_output` and execution succeeded, run the LLM judge using the judge model (E4.1) and the same endpoint/key/timeout. Judge system prompt instructs the model to compare the actual output to the expected output for the prompt and return only strict JSON `{"passed": true|false, "reason": "...", "evidence": "..."}` with no markdown fences. Judge user message is compact JSON `{"prompt":"...","expected_output":"...","actual_output":"..."}`.
@@ -603,7 +603,7 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
   - `<reason>` joins failed assertion descriptions `assertion <type> failed: <value>` and, when the judge failed, `judge failed: <reason>` with `; `.
 - E8.2 `-q/--quiet` suppresses human-readable stdout; exit codes and stderr errors remain.
 - E8.3 Color applies only to human labels (`ok`, `pass` green; `fail`, `error` red) under the same color-enable rules as R14.5; JSON/help/version are never colored.
-- E8.4 Help/version never call the provider. `skillcheck help eval`, `skillcheck eval --help`, and `-h` show eval help including usage, examples, flags (`--evals`, `--base-url`, `--model`, `--judge-model`, `--api-key-file`, `--timeout`, `--runs`, `--pass-threshold`, `--paired`, `--json`, `-q/--quiet`, `--no-color`, `-h/--help`), env vars, exit codes, and support URL.
+- E8.4 Help/version never call the provider. `skillvet help eval`, `skillvet eval --help`, and `-h` show eval help including usage, examples, flags (`--evals`, `--base-url`, `--model`, `--judge-model`, `--api-key-file`, `--timeout`, `--runs`, `--pass-threshold`, `--paired`, `--json`, `-q/--quiet`, `--no-color`, `-h/--help`), env vars, exit codes, and support URL.
 - E8.5 Root help/concise help list the `eval` command. Missing/extra eval paths print an error and concise eval usage to stderr, stdout empty, exit `2`. Unknown commands/flags follow R13 behavior. Eval-local flags and the path are order-independent after the `eval` subcommand; persistent flags work before/after the subcommand; `--` terminates flag parsing.
 - E8.6 `validate`, `lint`, `audit`, and `review` output and exit contracts remain unchanged.
 - E8.7 Default single-run human output (E8.1) is unchanged. Extended human output (`--runs > 1` or `--paired`):
@@ -647,13 +647,13 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 - E11.5 Extended JSON includes top-level `assertion_hygiene` (array, `[]` when no assertions) and `summary` (object). Extended human output includes the E8.7 hygiene summary line when assertions exist. Default single-run output omits both.
 
 
-## Trigger evaluation layer (`skillcheck trigger`)
+## Trigger evaluation layer (`skillvet trigger`)
 
-`skillcheck trigger` is a separate command that measures whether a model activates a skill from its metadata (`name` + `description`) for labeled queries. It does not read the skill body, references, or scripts and does not call `eval`.
+`skillvet trigger` is a separate command that measures whether a model activates a skill from its metadata (`name` + `description`) for labeled queries. It does not read the skill body, references, or scripts and does not call `eval`.
 
 ### T1 — Inputs and manifest
 
-- T1.1 `skillcheck trigger <path>` accepts exactly one skill directory path. Missing/extra arguments are usage errors (exit `2`).
+- T1.1 `skillvet trigger <path>` accepts exactly one skill directory path. Missing/extra arguments are usage errors (exit `2`).
 - T1.2 The path must exist, be a directory, contain a readable `SKILL.md`, and have parseable frontmatter framing/YAML mapping (same parser as `validate`). Field-level validation errors do not block trigger evaluation; `name` and `description` string values are used when present, otherwise empty strings.
 - T1.3 Trigger manifest path: `<skillDir>/evals/triggers.json` by default. `--evals <file>` overrides it; a relative override resolves against the process working directory.
 - T1.4 Manifest must be a readable regular UTF-8 JSON file. Parse/schema errors abort before any provider call, print `error: <message>` to stderr, and exit `3` (precedence over case failures). With `--json`, stdout is `{"results":[]}` plus newline; human stdout is empty.
@@ -666,7 +666,7 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 
 ### T2 — Provider request and response
 
-- T2.1 Provider configuration matches eval: `--base-url`, `--model`, `--api-key-file`, `--timeout` and env fallbacks (`SKILLCHECK_LLM_BASE_URL`, `SKILLCHECK_LLM_MODEL`, `SKILLCHECK_LLM_API_KEY`). There is no `--judge-model`, no `--paired`, no cache, and no network unless configured. Flags override env; secrets are never flags.
+- T2.1 Provider configuration matches eval: `--base-url`, `--model`, `--api-key-file`, `--timeout` and env fallbacks (`SKILLVET_LLM_BASE_URL`, `SKILLVET_LLM_MODEL`, `SKILLVET_LLM_API_KEY`). There is no `--judge-model`, no `--paired`, no cache, and no network unless configured. Flags override env; secrets are never flags.
 - T2.2 `--runs N` (default `1`, integer `>= 1`) and `--pass-threshold T` (default `0.5`, `0 < T <= 1`) apply to trigger evaluation. Invalid values are usage errors (stderr, stdout empty, exit `2`).
 - T2.3 Each case runs `N` times sequentially. Each run sends a `POST` to the normalized `/chat/completions` endpoint with `temperature: 0`, optional bearer auth, and two messages:
   - system: instruct the model to decide whether the provided skill should be used for the query using only the name and description, and return only strict JSON `{"trigger":true|false,"reason":"..."}` with no markdown fences;
@@ -748,7 +748,7 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 
 ### X2 — Verification execution and results
 
-- X2.1 When allowed and configured, each run executes the case's `verify` argv after successful model execution and before the judge, without a shell (`exec.CommandContext` on argv), with working directory equal to the skill root, stdin equal to the raw model output, inherited environment plus `SKILLCHECK_CASE_ID=<case id>`, and timeout equal to `--timeout`.
+- X2.1 When allowed and configured, each run executes the case's `verify` argv after successful model execution and before the judge, without a shell (`exec.CommandContext` on argv), with working directory equal to the skill root, stdin equal to the raw model output, inherited environment plus `SKILLVET_CASE_ID=<case id>`, and timeout equal to `--timeout`.
 - X2.2 Stdout and stderr are captured up to 65,536 bytes each (UTF-8 rune-boundary truncation). Exit code `0` is a verification pass; any non-zero exit is a verification failure (not a run error) with `exit_code` set. Command start failure or timeout is a run error with `verify.error` non-empty and exit `3` precedence.
 - X2.3 Each run result may include `verify`:
   ```json
@@ -764,20 +764,20 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
   The field is present when verification ran; it is omitted when not configured or when execution failed before verification. Case-level `verify` is the last run's verification result when present (omit when none).
 - X2.4 A run passes iff all assertions pass, verification passes when configured/run, and (when run) the judge passes. Failure reason includes `verify failed: exit code <N>` when verification exits non-zero. Verification runs for every repeat trial and both paired sides; assertion hygiene is unchanged.
 
-## Skill-version comparison layer (`skillcheck compare`)
+## Skill-version comparison layer (`skillvet compare`)
 
-`skillcheck compare` runs eval cases against two skill directories and uses a blind LLM judge to compare anonymous outputs without revealing which version produced which output.
+`skillvet compare` runs eval cases against two skill directories and uses a blind LLM judge to compare anonymous outputs without revealing which version produced which output.
 
 ### M1 — Inputs and manifest
 
-- M1.1 `skillcheck compare <current> <baseline>` accepts exactly two positional skill directory paths. Missing/extra arguments are usage errors (exit `2`).
+- M1.1 `skillvet compare <current> <baseline>` accepts exactly two positional skill directory paths. Missing/extra arguments are usage errors (exit `2`).
 - M1.2 Both paths must exist, be directories, contain readable `SKILL.md`, and have parseable frontmatter framing/YAML mapping; field-level validation errors do not block comparison.
 - M1.3 Eval manifest path defaults to `<current>/evals/evals.json`; `--evals <file>` overrides it (relative to cwd). Manifest schema, input-file resolution/caps, and parse/schema error behavior are the same as E1/E2/E3. `verify` fields are not executed by `compare`.
 - M1.4 Compare is opt-in network-only like eval and never reads/writes a cache.
 
 ### M2 — Provider configuration and flags
 
-- M2.1 Provider flags/env match eval including `--judge-model` (env `SKILLCHECK_LLM_JUDGE_MODEL`, default execution model), `--base-url`, `--model`, `--api-key-file`, `--timeout`, `--evals`, plus persistent `--json`, `-q/--quiet`, `--no-color`, `-h/--help`. Missing base URL/model exit `2`; unreadable API key file exit `3`; invalid timeout exit `2`.
+- M2.1 Provider flags/env match eval including `--judge-model` (env `SKILLVET_LLM_JUDGE_MODEL`, default execution model), `--base-url`, `--model`, `--api-key-file`, `--timeout`, `--evals`, plus persistent `--json`, `-q/--quiet`, `--no-color`, `-h/--help`. Missing base URL/model exit `2`; unreadable API key file exit `3`; invalid timeout exit `2`.
 - M2.2 Help/version never call the provider. Compare help includes flags/env vars/exit codes/support URL; root/concise help list `compare`; local flags and both paths are order-independent after `compare`; `--` terminates flag parsing.
 
 ### M3 — Execution and deterministic assertions
@@ -1013,7 +1013,7 @@ See `clarification-log.md` assumptions A1–A90.
 - **Lint finding:** An advisory heuristic result with `code`, `message`, `confidence` (`high|medium|low`), and `evidence`; never a validation error.
 - **Confidence:** Heuristic strength: `high` for mechanically strong checks (e.g. executable bit), `medium` for pattern-based checks, `low` for weak heuristics.
 - **Evidence:** Deterministic context string: quoted/truncated description, body marker, or skill-root-relative path.
-- **Corpus audit:** Cross-skill checks over multiple skill directories (`skillcheck audit`).
+- **Corpus audit:** Cross-skill checks over multiple skill directories (`skillvet audit`).
 - **Audit finding:** An advisory corpus result with `code`, `message`, `confidence`, `evidence`, and `skills` (involved display paths).
 - **Token set / Jaccard:** Lowercased non-stopword tokens; similarity `|intersection| / |union|`.
 - **Trigger phrase:** Normalized text after a trigger marker (`when`, `whenever`, `use when`, `use for`, etc.) up to sentence punctuation.

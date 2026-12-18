@@ -1,19 +1,19 @@
-# skillcheck
+# skillvet
 
-`skillcheck` is a Go CLI that validates Agent Skills directories against the complete
+`skillvet` is a Go CLI that validates Agent Skills directories against the complete
 [agentskills.io specification](https://agentskills.io/specification) and follows the
 [Command Line Interface Guidelines](https://clig.dev/).
 
 Hard specification requirements are reported as **errors** and fail validation. Selected
 objective recommendations are reported as **warnings** and never fail validation.
-`skillcheck lint` is a separate advisory heuristic layer for softer authoring guidance;
-it never changes `validate` output or exit codes. `skillcheck audit` adds corpus-level
-checks across multiple explicit skill directories. `skillcheck review` adds an opt-in
-LLM-assisted rubric review using an OpenAI-compatible HTTP endpoint. `skillcheck eval`
+`skillvet lint` is a separate advisory heuristic layer for softer authoring guidance;
+it never changes `validate` output or exit codes. `skillvet audit` adds corpus-level
+checks across multiple explicit skill directories. `skillvet review` adds an opt-in
+LLM-assisted rubric review using an OpenAI-compatible HTTP endpoint. `skillvet eval`
 runs LLM behavioral eval cases with deterministic assertions, an optional LLM judge,
 repeat trials, paired with/without-skill comparison, assertion hygiene reporting, and
-optional opt-in verification scripts. `skillcheck trigger` evaluates activation from
-name/description metadata, and `skillcheck compare` blind-judges two skill versions.
+optional opt-in verification scripts. `skillvet trigger` evaluates activation from
+name/description metadata, and `skillvet compare` blind-judges two skill versions.
 
 ## Tooling (mise)
 
@@ -34,49 +34,49 @@ Or via mise tasks:
 ```sh
 mise run test
 mise run lint
-mise run build   # writes ./skillcheck
+mise run build   # writes ./skillvet
 ```
 
-`mise run build` writes the executable to `./skillcheck` in the repository root.
+`mise run build` writes the executable to `./skillvet` in the repository root.
 You can also build it directly:
 
 ```sh
-mise exec -- go build -o skillcheck ./cmd/skillcheck
+mise exec -- go build -o skillvet ./cmd/skillvet
 ```
 
 ## Usage
 
 ```sh
-skillcheck validate ./my-skill
-skillcheck validate ./skill-a ./skill-b
-skillcheck validate --json ./my-skill
-skillcheck validate -q ./my-skill
-skillcheck lint ./my-skill
-skillcheck lint --strict ./my-skill
-skillcheck lint --json ./my-skill
-skillcheck audit ./skill-a ./skill-b
-skillcheck audit --strict ./skill-a ./skill-b
-skillcheck audit --json ./skill-a ./skill-b
-skillcheck review --base-url http://localhost:11434/v1 --model llama3 ./my-skill
-skillcheck review --strict --base-url https://api.example.com/v1 --model review-model ./my-skill
-skillcheck review --json --base-url http://localhost:11434/v1 --model llama3 ./my-skill
-skillcheck eval --base-url http://localhost:11434/v1 --model llama3 ./my-skill
-skillcheck eval --evals ./custom-evals.json --judge-model judge-model --base-url https://api.example.com/v1 --model exec-model ./my-skill
-skillcheck eval --json --base-url http://localhost:11434/v1 --model llama3 ./my-skill
-skillcheck eval --runs 3 --pass-threshold 0.67 --base-url http://localhost:11434/v1 --model llama3 ./my-skill
-skillcheck eval --paired --json --base-url http://localhost:11434/v1 --model llama3 ./my-skill
-skillcheck eval --allow-verify-scripts --base-url http://localhost:11434/v1 --model llama3 ./my-skill
-skillcheck trigger --base-url http://localhost:11434/v1 --model llama3 ./my-skill
-skillcheck compare --base-url http://localhost:11434/v1 --model llama3 ./current-skill ./baseline-skill
-skillcheck --help
-skillcheck validate --help
-skillcheck lint --help
-skillcheck audit --help
-skillcheck review --help
-skillcheck eval --help
-skillcheck trigger --help
-skillcheck compare --help
-skillcheck --version
+skillvet validate ./my-skill
+skillvet validate ./skill-a ./skill-b
+skillvet validate --json ./my-skill
+skillvet validate -q ./my-skill
+skillvet lint ./my-skill
+skillvet lint --strict ./my-skill
+skillvet lint --json ./my-skill
+skillvet audit ./skill-a ./skill-b
+skillvet audit --strict ./skill-a ./skill-b
+skillvet audit --json ./skill-a ./skill-b
+skillvet review --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+skillvet review --strict --base-url https://api.example.com/v1 --model review-model ./my-skill
+skillvet review --json --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+skillvet eval --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+skillvet eval --evals ./custom-evals.json --judge-model judge-model --base-url https://api.example.com/v1 --model exec-model ./my-skill
+skillvet eval --json --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+skillvet eval --runs 3 --pass-threshold 0.67 --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+skillvet eval --paired --json --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+skillvet eval --allow-verify-scripts --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+skillvet trigger --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+skillvet compare --base-url http://localhost:11434/v1 --model llama3 ./current-skill ./baseline-skill
+skillvet --help
+skillvet validate --help
+skillvet lint --help
+skillvet audit --help
+skillvet review --help
+skillvet eval --help
+skillvet trigger --help
+skillvet compare --help
+skillvet --version
 ```
 
 Each positional path must be a skill directory containing a `SKILL.md` file. Paths are
@@ -95,10 +95,10 @@ and `eval` require exactly one skill directory and only call the network when co
 | `--no-color` | Disable color output. |
 | `--strict` | Lint/audit/review only: exit `1` when any finding is emitted. |
 | `--evals` | Eval/trigger/compare: manifest JSON path (defaults: `<path>/evals/evals.json` for eval/compare, `<path>/evals/triggers.json` for trigger). |
-| `--base-url` | Review/eval: OpenAI-compatible provider base URL (env `SKILLCHECK_LLM_BASE_URL`). |
-| `--model` | Review/eval: execution/provider model name (env `SKILLCHECK_LLM_MODEL`). |
-| `--judge-model` | Eval only: judge model name (env `SKILLCHECK_LLM_JUDGE_MODEL`, defaults to `--model`). |
-| `--api-key-file` | Review/eval: file containing the provider API key (env fallback `SKILLCHECK_LLM_API_KEY`; secrets are not accepted as flags). |
+| `--base-url` | Review/eval: OpenAI-compatible provider base URL (env `SKILLVET_LLM_BASE_URL`). |
+| `--model` | Review/eval: execution/provider model name (env `SKILLVET_LLM_MODEL`). |
+| `--judge-model` | Eval only: judge model name (env `SKILLVET_LLM_JUDGE_MODEL`, defaults to `--model`). |
+| `--api-key-file` | Review/eval: file containing the provider API key (env fallback `SKILLVET_LLM_API_KEY`; secrets are not accepted as flags). |
 | `--timeout` | Review/eval: provider request timeout (default `60s`). |
 | `--runs` | Eval/trigger: number of runs per case (default `1`, must be >= 1). |
 | `--pass-threshold` | Eval/trigger: case pass-rate threshold (eval default `1.0`; trigger default `0.5`; `0 < T <= 1`). |
@@ -106,7 +106,7 @@ and `eval` require exactly one skill directory and only call the network when co
 | `--allow-verify-scripts` | Eval only: allow executing case `verify` argv commands (default false). |
 | `--no-cache` | Review only: disable the review response cache. |
 | `-h`, `--help` | Show help. Works on the root command and subcommands, and ignores other arguments. |
-| `--version` | Print `skillcheck 0.1.0` and exit `0` (root flag). |
+| `--version` | Print `skillvet 0.1.0` and exit `0` (root flag). |
 
 Persistent flags (`--json`, `-q/--quiet`, `--no-color`) are order-independent relative
 to the subcommand and positional arguments. `--strict` and positional arguments are
@@ -187,7 +187,7 @@ with `TERM != dumb`. JSON output is never colored. Help/version output is never 
 | `2` | Usage/configuration error (missing/extra paths, unknown flag, missing base URL/model, invalid timeout). |
 | `3` | Prerequisite/input/provider/judge error (missing skill/manifest, invalid manifest, unreadable API key file, execution/judge error). |
 
-Help and version requests exit `0`. `skillcheck` with no arguments prints concise help
+Help and version requests exit `0`. `skillvet` with no arguments prints concise help
 to stdout and exits `2`.
 
 ## Output
@@ -519,15 +519,15 @@ users, using, when, whenever, will, with, you, your`.
 
 ## Review output
 
-`skillcheck review <path>` accepts exactly one skill directory. It is opt-in: no network
+`skillvet review <path>` accepts exactly one skill directory. It is opt-in: no network
 call is made unless base URL and model are configured. `validate`, `lint`, and `audit`
 never call the network.
 
 ### Provider configuration
 
-- Base URL/model: `--base-url`/`--model` flags override `SKILLCHECK_LLM_BASE_URL`/
-  `SKILLCHECK_LLM_MODEL`.
-- API key: `--api-key-file` (trimmed file content) overrides `SKILLCHECK_LLM_API_KEY`;
+- Base URL/model: `--base-url`/`--model` flags override `SKILLVET_LLM_BASE_URL`/
+  `SKILLVET_LLM_MODEL`.
+- API key: `--api-key-file` (trimmed file content) overrides `SKILLVET_LLM_API_KEY`;
   if neither is set, no `Authorization` header is sent. Secrets are never flags.
 - Endpoint: trailing `/` is trimmed; `/chat/completions` is appended unless the base
   URL already ends with it.
@@ -581,7 +581,7 @@ evidence, suggestion, severity, confidence.
 ### Review caching
 
 Caching is enabled by default. Cache directory is
-`$XDG_CACHE_HOME/skillcheck/review` or `$HOME/.cache/skillcheck/review` (disabled if
+`$XDG_CACHE_HOME/skillvet/review` or `$HOME/.cache/skillvet/review` (disabled if
 neither env var is set). Key is SHA-256 of prompt version, model, normalized base URL,
 and bundle JSON; prompt version `2` invalidates version-1 cache entries. Cache files are
 `<key>.json` with mode `0600`. Cache hits skip HTTP;
@@ -632,7 +632,7 @@ and is unaffected by `-q`.
 
 ## Eval output
 
-`skillcheck eval <path>` accepts exactly one skill directory. It is opt-in: no network
+`skillvet eval <path>` accepts exactly one skill directory. It is opt-in: no network
 call is made unless base URL and model are configured. `validate`, `lint`, and `audit`
 never call the network; `eval` never writes a cache.
 
@@ -673,7 +673,7 @@ must be a valid UTF-8 JSON object:
 ### Eval execution and judge
 
 - Provider configuration matches review (`--base-url`, `--model`, `--api-key-file`,
-  `--timeout`; env fallbacks). `--judge-model` / `SKILLCHECK_LLM_JUDGE_MODEL` overrides
+  `--timeout`; env fallbacks). `--judge-model` / `SKILLVET_LLM_JUDGE_MODEL` overrides
   the judge model and defaults to the execution model.
 - The execution system message contains instructions to complete the task using the skill
   bundle followed by the review bundle JSON. The eval manifest and all case input files
@@ -712,7 +712,7 @@ must be a valid UTF-8 JSON object:
 - Optional verification scripts: a case may declare `verify` as a non-empty argv string
   array. It is never executed unless `--allow-verify-scripts` is passed; otherwise eval
   exits `2` before any provider call. When allowed, each run executes the argv without a
-  shell in the skill root, with raw model output on stdin, `SKILLCHECK_CASE_ID` in the
+  shell in the skill root, with raw model output on stdin, `SKILLVET_CASE_ID` in the
   environment, and `--timeout` per command. Exit 0 passes; nonzero exit fails the run
   (`verify failed: exit code <N>`); start failure/timeout is a run error (exit `3`).
   Results include a `verify` object when verification ran:
@@ -830,7 +830,7 @@ Default single-run JSON keeps exactly this case shape. Extended modes (`--runs >
 
 ## Trigger output
 
-`skillcheck trigger <path>` evaluates whether a model activates a skill from its
+`skillvet trigger <path>` evaluates whether a model activates a skill from its
 `name` and `description` only (no body, references, or scripts) for labeled queries.
 
 ### Trigger manifest
@@ -914,14 +914,14 @@ exit-2 config errors print nothing to stdout.
 
 ## Compare output
 
-`skillcheck compare <current> <baseline>` runs eval cases against two skill directories
+`skillvet compare <current> <baseline>` runs eval cases against two skill directories
 and uses a blind LLM judge to compare anonymous outputs without revealing version
 identity.
 
 - Eval manifest defaults to `<current>/evals/evals.json`; `--evals <file>` overrides it.
   Same case/input schema as eval; `verify` fields are ignored and never executed.
 - Provider flags/env match eval, including `--judge-model` (env
-  `SKILLCHECK_LLM_JUDGE_MODEL`, default execution model); no cache.
+  `SKILLVET_LLM_JUDGE_MODEL`, default execution model); no cache.
 - Per case, current executes first then baseline, each with its own skill bundle and the
   same user message. Deterministic assertions are evaluated per side (`passed` is true
   when all assertions pass; vacuous true with none).

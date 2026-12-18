@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cwink/skillcheck/internal/cli"
+	"github.com/cwink/skillvet/internal/cli"
 )
 
 type runResult struct {
@@ -192,7 +192,7 @@ func TestR13_NoArgs_ConciseHelpStdoutExit2(t *testing.T) {
 	if res.stderr != "" {
 		t.Fatalf("expected empty stderr, got %q", res.stderr)
 	}
-	for _, want := range []string{"skillcheck", "Usage:", "skillcheck validate <path>...", "Example", "--help", "Run 'skillcheck --help' for more information."} {
+	for _, want := range []string{"skillvet", "Usage:", "skillvet validate <path>...", "Example", "--help", "Run 'skillvet --help' for more information."} {
 		if !strings.Contains(res.stdout, want) {
 			t.Fatalf("concise help missing %q:\n%s", want, res.stdout)
 		}
@@ -211,13 +211,13 @@ func TestR13_RootHelp_Content(t *testing.T) {
 		for _, want := range []string{
 			"agentskills.io",
 			"Usage:",
-			"skillcheck [command]",
+			"skillvet [command]",
 			"Examples:",
 			"validate",
 			"help",
 			"--help",
 			"--version",
-			"https://github.com/cwink/skillcheck",
+			"https://github.com/cwink/skillvet",
 		} {
 			if !strings.Contains(res.stdout, want) {
 				t.Fatalf("args %v: root help missing %q:\n%s", args, want, res.stdout)
@@ -237,14 +237,14 @@ func TestR13_ValidateHelp_Content(t *testing.T) {
 		}
 		for _, want := range []string{
 			"Usage:",
-			"skillcheck validate <path>...",
+			"skillvet validate <path>...",
 			"Examples:",
 			"--json",
 			"--quiet",
 			"--no-color",
 			"--help",
 			"Exit codes",
-			"https://github.com/cwink/skillcheck",
+			"https://github.com/cwink/skillvet",
 		} {
 			if !strings.Contains(res.stdout, want) {
 				t.Fatalf("args %v: validate help missing %q:\n%s", args, want, res.stdout)
@@ -276,7 +276,7 @@ func TestR13_Version_PrintsVersionExit0(t *testing.T) {
 	if res.code != 0 {
 		t.Fatalf("expected exit 0, got %d", res.code)
 	}
-	if res.stdout != "skillcheck 0.1.0\n" {
+	if res.stdout != "skillvet 0.1.0\n" {
 		t.Fatalf("expected version output, got %q", res.stdout)
 	}
 	if res.stderr != "" {
@@ -327,7 +327,7 @@ func TestR13_MissingPaths_ErrorStderrExit2(t *testing.T) {
 	if res.stdout != "" {
 		t.Fatalf("expected empty stdout, got %q", res.stdout)
 	}
-	for _, want := range []string{"error:", "at least one", "Usage:", "skillcheck validate <path>...", "skillcheck validate --help"} {
+	for _, want := range []string{"error:", "at least one", "Usage:", "skillvet validate <path>...", "skillvet validate --help"} {
 		if !strings.Contains(res.stderr, want) {
 			t.Fatalf("stderr missing %q: %q", want, res.stderr)
 		}
@@ -665,7 +665,7 @@ func TestR16_MiseConfig_PinsToolsAndTasks(t *testing.T) {
 		"[tasks.test]",
 		"[tasks.lint]",
 		"[tasks.build]",
-		`run = "go build -o skillcheck ./cmd/skillcheck"`,
+		`run = "go build -o skillvet ./cmd/skillvet"`,
 	} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("mise.toml missing %q:\n%s", want, content)
@@ -683,7 +683,7 @@ func TestR17_README_CoversRequiredTopics(t *testing.T) {
 		"mise run test",
 		"mise run lint",
 		"mise run build",
-		"skillcheck validate",
+		"skillvet validate",
 		"Exit codes",
 		"--json",
 		"NO_COLOR",
@@ -696,7 +696,7 @@ func TestR17_README_CoversRequiredTopics(t *testing.T) {
 		"reference-cycle",
 		"reference-file-too-many-lines",
 		"reference-file-too-many-tokens",
-		"skillcheck lint",
+		"skillvet lint",
 		"--strict",
 		"description-too-short",
 		"body-missing-steps",
@@ -706,17 +706,17 @@ func TestR17_README_CoversRequiredTopics(t *testing.T) {
 		"script-not-executable",
 		"reference-file-no-headings",
 		"reference-missing-load-guidance",
-		"skillcheck audit",
+		"skillvet audit",
 		"duplicate-name",
 		"metadata-key-conflict",
 		"description-similar",
 		"duplicate-trigger-phrase",
 		"audit: ok",
-		"skillcheck review",
+		"skillvet review",
 		"--base-url",
 		"--api-key-file",
 		"--no-cache",
-		"SKILLCHECK_LLM_BASE_URL",
+		"SKILLVET_LLM_BASE_URL",
 		"description-what-when",
 		"grounding-verification",
 		"scope-coherence",
@@ -725,10 +725,10 @@ func TestR17_README_CoversRequiredTopics(t *testing.T) {
 		"reference-load-guidance",
 		"rubric_id",
 		"review: ok",
-		"skillcheck eval",
+		"skillvet eval",
 		"--evals",
 		"--judge-model",
-		"SKILLCHECK_LLM_JUDGE_MODEL",
+		"SKILLVET_LLM_JUDGE_MODEL",
 		"evals/evals.json",
 		"eval: ok",
 		"cases passed",
@@ -746,8 +746,8 @@ func TestR17_README_CoversRequiredTopics(t *testing.T) {
 		"assertion_hygiene",
 		"without_skill",
 		"regression",
-		"skillcheck trigger",
-		"skillcheck compare",
+		"skillvet trigger",
+		"skillvet compare",
 		"--allow-verify-scripts",
 		"evals/triggers.json",
 		"should_trigger",
@@ -999,7 +999,7 @@ func TestL8_Lint_Help(t *testing.T) {
 		}
 		for _, want := range []string{
 			"Usage:",
-			"skillcheck lint <path>...",
+			"skillvet lint <path>...",
 			"Examples:",
 			"--strict",
 			"--json",
@@ -1007,7 +1007,7 @@ func TestL8_Lint_Help(t *testing.T) {
 			"--no-color",
 			"--help",
 			"Exit codes",
-			"https://github.com/cwink/skillcheck",
+			"https://github.com/cwink/skillvet",
 		} {
 			if !strings.Contains(res.stdout, want) {
 				t.Fatalf("args %v: lint help missing %q:\n%s", args, want, res.stdout)
@@ -1020,7 +1020,7 @@ func TestL8_Lint_Help(t *testing.T) {
 		t.Fatalf("root help should list lint command:\n%s", rootHelp.stdout)
 	}
 	concise := run(t, nil, nil, false)
-	if !strings.Contains(concise.stdout, "skillcheck lint <path>...") {
+	if !strings.Contains(concise.stdout, "skillvet lint <path>...") {
 		t.Fatalf("concise help should list lint usage:\n%s", concise.stdout)
 	}
 
@@ -1038,7 +1038,7 @@ func TestL8_Lint_MissingPathsUsage(t *testing.T) {
 	if res.stdout != "" {
 		t.Fatalf("expected empty stdout, got %q", res.stdout)
 	}
-	for _, want := range []string{"error:", "at least one", "Usage:", "skillcheck lint <path>...", "skillcheck lint --help"} {
+	for _, want := range []string{"error:", "at least one", "Usage:", "skillvet lint <path>...", "skillvet lint --help"} {
 		if !strings.Contains(res.stderr, want) {
 			t.Fatalf("stderr missing %q: %q", want, res.stderr)
 		}
@@ -1318,7 +1318,7 @@ func TestC8_Audit_Help(t *testing.T) {
 		}
 		for _, want := range []string{
 			"Usage:",
-			"skillcheck audit <path>...",
+			"skillvet audit <path>...",
 			"Examples:",
 			"--strict",
 			"--json",
@@ -1326,7 +1326,7 @@ func TestC8_Audit_Help(t *testing.T) {
 			"--no-color",
 			"--help",
 			"Exit codes",
-			"https://github.com/cwink/skillcheck",
+			"https://github.com/cwink/skillvet",
 		} {
 			if !strings.Contains(res.stdout, want) {
 				t.Fatalf("args %v: audit help missing %q:\n%s", args, want, res.stdout)
@@ -1339,7 +1339,7 @@ func TestC8_Audit_Help(t *testing.T) {
 		t.Fatalf("root help should list audit command:\n%s", rootHelp.stdout)
 	}
 	concise := run(t, nil, nil, false)
-	if !strings.Contains(concise.stdout, "skillcheck audit <path>...") {
+	if !strings.Contains(concise.stdout, "skillvet audit <path>...") {
 		t.Fatalf("concise help should list audit usage:\n%s", concise.stdout)
 	}
 	missingHelp := run(t, []string{"audit", "/definitely/missing", "--help"}, nil, false)
@@ -1356,7 +1356,7 @@ func TestC8_Audit_MissingPathsUsage(t *testing.T) {
 	if res.stdout != "" {
 		t.Fatalf("expected empty stdout, got %q", res.stdout)
 	}
-	for _, want := range []string{"error:", "at least one", "Usage:", "skillcheck audit <path>...", "skillcheck audit --help"} {
+	for _, want := range []string{"error:", "at least one", "Usage:", "skillvet audit <path>...", "skillvet audit --help"} {
 		if !strings.Contains(res.stderr, want) {
 			t.Fatalf("stderr missing %q: %q", want, res.stderr)
 		}
@@ -1624,9 +1624,9 @@ func TestV8_Review_ConfigAndCache(t *testing.T) {
 			t.Fatal(err)
 		}
 		env := map[string]string{
-			"SKILLCHECK_LLM_BASE_URL": "http://127.0.0.1:1",
-			"SKILLCHECK_LLM_MODEL":    "env-model",
-			"SKILLCHECK_LLM_API_KEY":  "env-key",
+			"SKILLVET_LLM_BASE_URL": "http://127.0.0.1:1",
+			"SKILLVET_LLM_MODEL":    "env-model",
+			"SKILLVET_LLM_API_KEY":  "env-key",
 		}
 		res := run(t, []string{"review", "--base-url", server.URL, "--model", "flag-model", "--api-key-file", keyFile, skillDir}, env, false)
 		if res.code != 0 {
@@ -1643,9 +1643,9 @@ func TestV8_Review_ConfigAndCache(t *testing.T) {
 	t.Run("env fallback", func(t *testing.T) {
 		server := newCLIReviewServer(t, func(call int) (int, string) { return http.StatusOK, cliChatEnvelope(content) })
 		env := map[string]string{
-			"SKILLCHECK_LLM_BASE_URL": server.URL,
-			"SKILLCHECK_LLM_MODEL":    "env-model",
-			"SKILLCHECK_LLM_API_KEY":  "env-key",
+			"SKILLVET_LLM_BASE_URL": server.URL,
+			"SKILLVET_LLM_MODEL":    "env-model",
+			"SKILLVET_LLM_API_KEY":  "env-key",
 		}
 		res := run(t, []string{"review", skillDir}, env, false)
 		if res.code != 0 {
@@ -1759,7 +1759,7 @@ func TestV8_Review_Help(t *testing.T) {
 		}
 		for _, want := range []string{
 			"Usage:",
-			"skillcheck review <path>",
+			"skillvet review <path>",
 			"Examples:",
 			"--base-url",
 			"--model",
@@ -1771,9 +1771,9 @@ func TestV8_Review_Help(t *testing.T) {
 			"--quiet",
 			"--no-color",
 			"--help",
-			"SKILLCHECK_LLM_BASE_URL",
+			"SKILLVET_LLM_BASE_URL",
 			"Exit codes",
-			"https://github.com/cwink/skillcheck",
+			"https://github.com/cwink/skillvet",
 		} {
 			if !strings.Contains(res.stdout, want) {
 				t.Fatalf("args %v: review help missing %q:\n%s", args, want, res.stdout)
@@ -1785,7 +1785,7 @@ func TestV8_Review_Help(t *testing.T) {
 		t.Fatalf("root help should list review command:\n%s", rootHelp.stdout)
 	}
 	concise := run(t, nil, nil, false)
-	if !strings.Contains(concise.stdout, "skillcheck review <path>") {
+	if !strings.Contains(concise.stdout, "skillvet review <path>") {
 		t.Fatalf("concise help should list review usage:\n%s", concise.stdout)
 	}
 	missingHelp := run(t, []string{"review", "/definitely/missing", "--help"}, nil, false)
@@ -1804,7 +1804,7 @@ func TestV8_Review_MissingAndExtraArgsUsage(t *testing.T) {
 		if res.stdout != "" {
 			t.Fatalf("args %v: expected empty stdout, got %q", args, res.stdout)
 		}
-		for _, want := range []string{"error:", "exactly one", "Usage:", "skillcheck review <path>", "skillcheck review --help"} {
+		for _, want := range []string{"error:", "exactly one", "Usage:", "skillvet review <path>", "skillvet review --help"} {
 			if !strings.Contains(res.stderr, want) {
 				t.Fatalf("args %v: stderr missing %q: %q", args, want, res.stderr)
 			}
@@ -2267,10 +2267,10 @@ func TestE8_Eval_ConfigAndFlags(t *testing.T) {
 			t.Fatal(err)
 		}
 		env := map[string]string{
-			"SKILLCHECK_LLM_BASE_URL":    "http://127.0.0.1:1",
-			"SKILLCHECK_LLM_MODEL":       "env-model",
-			"SKILLCHECK_LLM_JUDGE_MODEL": "env-judge",
-			"SKILLCHECK_LLM_API_KEY":     "env-key",
+			"SKILLVET_LLM_BASE_URL":    "http://127.0.0.1:1",
+			"SKILLVET_LLM_MODEL":       "env-model",
+			"SKILLVET_LLM_JUDGE_MODEL": "env-judge",
+			"SKILLVET_LLM_API_KEY":     "env-key",
 		}
 		res := run(t, []string{"eval", "--base-url", server.URL, "--model", "flag-model", "--judge-model", "flag-judge", "--api-key-file", keyFile, dir}, env, false)
 		if res.code != 0 {
@@ -2293,10 +2293,10 @@ func TestE8_Eval_ConfigAndFlags(t *testing.T) {
 			return http.StatusOK, cliChatEnvelope(cliEvalJudgeContent(true, "ok", "e"))
 		})
 		env := map[string]string{
-			"SKILLCHECK_LLM_BASE_URL":    server.URL,
-			"SKILLCHECK_LLM_MODEL":       "env-model",
-			"SKILLCHECK_LLM_JUDGE_MODEL": "env-judge",
-			"SKILLCHECK_LLM_API_KEY":     "env-key",
+			"SKILLVET_LLM_BASE_URL":    server.URL,
+			"SKILLVET_LLM_MODEL":       "env-model",
+			"SKILLVET_LLM_JUDGE_MODEL": "env-judge",
+			"SKILLVET_LLM_API_KEY":     "env-key",
 		}
 		res := run(t, []string{"eval", dir}, env, false)
 		if res.code != 0 {
@@ -2319,8 +2319,8 @@ func TestE8_Eval_ConfigAndFlags(t *testing.T) {
 			return http.StatusOK, cliChatEnvelope(cliEvalJudgeContent(true, "ok", "e"))
 		})
 		env := map[string]string{
-			"SKILLCHECK_LLM_BASE_URL": server.URL,
-			"SKILLCHECK_LLM_MODEL":    "env-model",
+			"SKILLVET_LLM_BASE_URL": server.URL,
+			"SKILLVET_LLM_MODEL":    "env-model",
 		}
 		res := run(t, []string{"eval", dir}, env, false)
 		if res.code != 0 {
@@ -2415,7 +2415,7 @@ func TestE8_Eval_Help(t *testing.T) {
 		}
 		for _, want := range []string{
 			"Usage:",
-			"skillcheck eval <path>",
+			"skillvet eval <path>",
 			"Examples:",
 			"--evals",
 			"--base-url",
@@ -2430,10 +2430,10 @@ func TestE8_Eval_Help(t *testing.T) {
 			"--quiet",
 			"--no-color",
 			"--help",
-			"SKILLCHECK_LLM_BASE_URL",
-			"SKILLCHECK_LLM_JUDGE_MODEL",
+			"SKILLVET_LLM_BASE_URL",
+			"SKILLVET_LLM_JUDGE_MODEL",
 			"Exit codes",
-			"https://github.com/cwink/skillcheck",
+			"https://github.com/cwink/skillvet",
 		} {
 			if !strings.Contains(res.stdout, want) {
 				t.Fatalf("args %v: eval help missing %q:\n%s", args, want, res.stdout)
@@ -2445,7 +2445,7 @@ func TestE8_Eval_Help(t *testing.T) {
 		t.Fatalf("root help should list eval command:\n%s", rootHelp.stdout)
 	}
 	concise := run(t, nil, nil, false)
-	if !strings.Contains(concise.stdout, "skillcheck eval <path>") {
+	if !strings.Contains(concise.stdout, "skillvet eval <path>") {
 		t.Fatalf("concise help should list eval usage:\n%s", concise.stdout)
 	}
 	missingHelp := run(t, []string{"eval", "/definitely/missing", "--help"}, nil, false)
@@ -2464,7 +2464,7 @@ func TestE8_Eval_MissingAndExtraArgsUsage(t *testing.T) {
 		if res.stdout != "" {
 			t.Fatalf("args %v: expected empty stdout, got %q", args, res.stdout)
 		}
-		for _, want := range []string{"error:", "exactly one", "Usage:", "skillcheck eval <path>", "skillcheck eval --help"} {
+		for _, want := range []string{"error:", "exactly one", "Usage:", "skillvet eval <path>", "skillvet eval --help"} {
 			if !strings.Contains(res.stderr, want) {
 				t.Fatalf("args %v: stderr missing %q: %q", args, want, res.stderr)
 			}
@@ -3067,9 +3067,9 @@ func TestT4_Trigger_CLI(t *testing.T) {
 			return http.StatusOK, cliChatEnvelope(cliTriggerResponse(false, "no"))
 		})
 		env := map[string]string{
-			"SKILLCHECK_LLM_BASE_URL": server.URL,
-			"SKILLCHECK_LLM_MODEL":    "env-model",
-			"SKILLCHECK_LLM_API_KEY":  "env-key",
+			"SKILLVET_LLM_BASE_URL": server.URL,
+			"SKILLVET_LLM_MODEL":    "env-model",
+			"SKILLVET_LLM_API_KEY":  "env-key",
 		}
 		// 1/2 triggered = 0.5; default threshold 0.5 passes positive.
 		res := run(t, []string{"trigger", "--runs", "2", dir}, env, false)
@@ -3087,7 +3087,7 @@ func TestT4_Trigger_CLI(t *testing.T) {
 			}
 			return http.StatusOK, cliChatEnvelope(cliTriggerResponse(false, "no"))
 		})
-		env2 := map[string]string{"SKILLCHECK_LLM_BASE_URL": server2.URL, "SKILLCHECK_LLM_MODEL": "m"}
+		env2 := map[string]string{"SKILLVET_LLM_BASE_URL": server2.URL, "SKILLVET_LLM_MODEL": "m"}
 		res2 := run(t, []string{"trigger", "--runs", "2", "--pass-threshold", "0.6", dir}, env2, false)
 		if res2.code != 1 {
 			t.Fatalf("expected exit 1 at threshold 0.6, got %d (stdout=%q)", res2.code, res2.stdout)
@@ -3146,9 +3146,9 @@ func TestT4_Trigger_CLI(t *testing.T) {
 				t.Fatalf("args %v: expected help exit 0, got %+v", args, helpRes)
 			}
 			for _, want := range []string{
-				"Usage:", "skillcheck trigger <path>", "Examples:", "--evals", "--base-url", "--model",
+				"Usage:", "skillvet trigger <path>", "Examples:", "--evals", "--base-url", "--model",
 				"--api-key-file", "--timeout", "--runs", "--pass-threshold", "--json", "--quiet",
-				"--no-color", "--help", "SKILLCHECK_LLM_BASE_URL", "Exit codes", "https://github.com/cwink/skillcheck",
+				"--no-color", "--help", "SKILLVET_LLM_BASE_URL", "Exit codes", "https://github.com/cwink/skillvet",
 			} {
 				if !strings.Contains(helpRes.stdout, want) {
 					t.Fatalf("args %v: trigger help missing %q:\n%s", args, want, helpRes.stdout)
@@ -3160,7 +3160,7 @@ func TestT4_Trigger_CLI(t *testing.T) {
 			t.Fatalf("root help should list trigger:\n%s", rootHelp.stdout)
 		}
 		concise := run(t, nil, nil, false)
-		if !strings.Contains(concise.stdout, "skillcheck trigger <path>") {
+		if !strings.Contains(concise.stdout, "skillvet trigger <path>") {
 			t.Fatalf("concise help should list trigger usage:\n%s", concise.stdout)
 		}
 	})
@@ -3172,7 +3172,7 @@ func TestT4_Trigger_CLI(t *testing.T) {
 			if res.code != 2 || res.stdout != "" {
 				t.Fatalf("args %v: expected usage exit 2, got %+v", args, res)
 			}
-			for _, want := range []string{"error:", "exactly one", "Usage:", "skillcheck trigger <path>", "skillcheck trigger --help"} {
+			for _, want := range []string{"error:", "exactly one", "Usage:", "skillvet trigger <path>", "skillvet trigger --help"} {
 				if !strings.Contains(res.stderr, want) {
 					t.Fatalf("args %v: stderr missing %q: %q", args, want, res.stderr)
 				}
@@ -3519,10 +3519,10 @@ func TestM5_Compare_CLI(t *testing.T) {
 			}
 		})
 		env := map[string]string{
-			"SKILLCHECK_LLM_BASE_URL":    "http://127.0.0.1:1",
-			"SKILLCHECK_LLM_MODEL":       "env-model",
-			"SKILLCHECK_LLM_JUDGE_MODEL": "env-judge",
-			"SKILLCHECK_LLM_API_KEY":     "env-key",
+			"SKILLVET_LLM_BASE_URL":    "http://127.0.0.1:1",
+			"SKILLVET_LLM_MODEL":       "env-model",
+			"SKILLVET_LLM_JUDGE_MODEL": "env-judge",
+			"SKILLVET_LLM_API_KEY":     "env-key",
 		}
 		res := run(t, []string{"compare", "--base-url", srv.URL, "--model", "flag-model", "--judge-model", "flag-judge", "--api-key-file", keyFile, "--evals", override, cur, base}, env, false)
 		if res.code != 0 || res.stderr != "" {
@@ -3548,9 +3548,9 @@ func TestM5_Compare_CLI(t *testing.T) {
 			}
 		})
 		env2 := map[string]string{
-			"SKILLCHECK_LLM_BASE_URL": srv2.URL,
-			"SKILLCHECK_LLM_MODEL":    "env-model",
-			"SKILLCHECK_LLM_API_KEY":  "env-key",
+			"SKILLVET_LLM_BASE_URL": srv2.URL,
+			"SKILLVET_LLM_MODEL":    "env-model",
+			"SKILLVET_LLM_API_KEY":  "env-key",
 		}
 		res = run(t, []string{"compare", cur, base}, env2, false)
 		if res.code != 0 || len(srv2.Requests) != 3 || srv2.Requests[0].Model != "env-model" || srv2.Requests[2].Model != "env-model" {
@@ -3599,9 +3599,9 @@ func TestM5_Compare_CLI(t *testing.T) {
 				t.Fatalf("args %v: expected help exit 0, got %+v", args, helpRes)
 			}
 			for _, want := range []string{
-				"Usage:", "skillcheck compare <current> <baseline>", "Examples:", "--evals", "--base-url", "--model",
+				"Usage:", "skillvet compare <current> <baseline>", "Examples:", "--evals", "--base-url", "--model",
 				"--judge-model", "--api-key-file", "--timeout", "--json", "--quiet", "--no-color", "--help",
-				"SKILLCHECK_LLM_BASE_URL", "Exit codes", "https://github.com/cwink/skillcheck",
+				"SKILLVET_LLM_BASE_URL", "Exit codes", "https://github.com/cwink/skillvet",
 			} {
 				if !strings.Contains(helpRes.stdout, want) {
 					t.Fatalf("args %v: compare help missing %q:\n%s", args, want, helpRes.stdout)
@@ -3613,7 +3613,7 @@ func TestM5_Compare_CLI(t *testing.T) {
 			t.Fatalf("root help should list compare:\n%s", rootHelp.stdout)
 		}
 		concise := run(t, nil, nil, false)
-		if !strings.Contains(concise.stdout, "skillcheck compare <current> <baseline>") {
+		if !strings.Contains(concise.stdout, "skillvet compare <current> <baseline>") {
 			t.Fatalf("concise help should list compare usage:\n%s", concise.stdout)
 		}
 		for _, args := range [][]string{{"compare"}, {"compare", cur}, {"compare", cur, base, cur}} {
@@ -3621,7 +3621,7 @@ func TestM5_Compare_CLI(t *testing.T) {
 			if res.code != 2 || res.stdout != "" {
 				t.Fatalf("args %v: expected usage exit 2, got %+v", args, res)
 			}
-			for _, want := range []string{"error:", "exactly two", "Usage:", "skillcheck compare <current> <baseline>", "skillcheck compare --help"} {
+			for _, want := range []string{"error:", "exactly two", "Usage:", "skillvet compare <current> <baseline>", "skillvet compare --help"} {
 				if !strings.Contains(res.stderr, want) {
 					t.Fatalf("args %v: stderr missing %q: %q", args, want, res.stderr)
 				}

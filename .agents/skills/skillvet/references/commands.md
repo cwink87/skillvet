@@ -1,4 +1,4 @@
-# skillcheck command reference
+# skillvet command reference
 
 Use this reference when you need exact flags, environment variables, exit codes, JSON shapes, eval/trigger manifest syntax, verification-script behavior, or compare judge details.
 
@@ -10,7 +10,7 @@ Use this reference when you need exact flags, environment variables, exit codes,
 
 ## validate
 
-`skillcheck validate <path>...` checks the agentskills.io specification.
+`skillvet validate <path>...` checks the agentskills.io specification.
 
 - Hard requirements are errors and make a result invalid; selected recommendations are warnings and never affect validity or exit code.
 - Exit codes: `0` all valid (warnings allowed), `1` validation errors and no I/O failures, `2` usage error, `3` I/O failure (missing path, not a directory, unreadable SKILL.md), with `3` taking precedence over `1`.
@@ -31,7 +31,7 @@ Key hard rules:
 
 ## lint and audit
 
-`skillcheck lint <path>...` runs advisory authoring heuristics; `skillcheck audit <path>...` compares multiple explicit skill directories for corpus issues.
+`skillvet lint <path>...` runs advisory authoring heuristics; `skillvet audit <path>...` compares multiple explicit skill directories for corpus issues.
 
 - Both require parseable frontmatter framing/YAML; field-level validation errors do not block them. Input failures print stderr errors, omit that path, continue other paths, and exit `3`.
 - Exit codes: `0` findings allowed by default, `1` `--strict` with at least one finding, `2` usage error, `3` prerequisite/input failure (precedence over `1`).
@@ -44,9 +44,9 @@ Key hard rules:
 
 ## review
 
-`skillcheck review <path>` runs an opt-in LLM rubric review on exactly one skill directory.
+`skillvet review <path>` runs an opt-in LLM rubric review on exactly one skill directory.
 
-- Provider config: `--base-url` (env `SKILLCHECK_LLM_BASE_URL`), `--model` (env `SKILLCHECK_LLM_MODEL`), `--api-key-file` (env fallback `SKILLCHECK_LLM_API_KEY`), `--timeout` (default `60s`), `--no-cache`, `--strict`. Flags override env; API key file content is trimmed and overrides the env key; no `Authorization` header is sent without a key. Secrets are never accepted as flags.
+- Provider config: `--base-url` (env `SKILLVET_LLM_BASE_URL`), `--model` (env `SKILLVET_LLM_MODEL`), `--api-key-file` (env fallback `SKILLVET_LLM_API_KEY`), `--timeout` (default `60s`), `--no-cache`, `--strict`. Flags override env; API key file content is trimmed and overrides the env key; no `Authorization` header is sent without a key. Secrets are never accepted as flags.
 - Endpoint: trailing slash is trimmed; /chat/completions is appended unless already present. Request is `POST` JSON `{model, temperature: 0, messages: [system, user]}` with `Content-Type: application/json` and optional `Authorization: Bearer <key>`.
 - The user message is the skill review bundle: manifest of all regular files sorted by relative path plus capped content of SKILL.md, referenced Markdown, and scripts text (64 KiB/file, 256 KiB total, UTF-8 rune-boundary truncation). The bundle excludes the absolute skill path.
 - Prompt version `2` rubric IDs: `description-what-when`, `body-sections`, `compatibility-necessity`, `script-quality`, `reference-focus`, `split-advice`, `grounding-verification`, `scope-coherence`, `trigger-precision`, `recovery-gotchas`, `reference-load-guidance`. The last five were added in version 2 (grounding/verification guidance, coherent scope, trigger precision/near-misses, recovery/gotchas, and reference load guidance). License review is excluded.
@@ -54,14 +54,14 @@ Key hard rules:
 - Human output: `review: ok` or `review: N finding(s)`, then `  <severity> [<rubric_id>] (<confidence>): <suggestion> (<evidence>)`.
 - JSON shape: `{"results":[{"path":"...","findings":[{"rubric_id":"...","severity":"warning|info","confidence":"high|medium|low","evidence":"...","suggestion":"..."}]}]}`.
 - Exit codes: `0` review ran (findings allowed), `1` `--strict` and at least one finding, `2` usage/config error (missing/extra path, unknown flag, missing base URL/model, invalid timeout), `3` prerequisite/input/provider error (missing path, unparseable skill, unreadable API key file, network/HTTP/schema failure), with `3` taking precedence over `1`.
-- Caching is on by default under `$XDG_CACHE_HOME/skillcheck/review` or `$HOME/.cache/skillcheck/review` (disabled if neither is set), keyed by prompt version, model, normalized base URL, and bundle JSON; prompt version `2` invalidates v1 entries. `--no-cache` disables reads/writes; corrupt entries are misses. With `--json`, pre-case exit-3 errors print `{"results":[]}`; exit-2 config errors print nothing to stdout.
+- Caching is on by default under `$XDG_CACHE_HOME/skillvet/review` or `$HOME/.cache/skillvet/review` (disabled if neither is set), keyed by prompt version, model, normalized base URL, and bundle JSON; prompt version `2` invalidates v1 entries. `--no-cache` disables reads/writes; corrupt entries are misses. With `--json`, pre-case exit-3 errors print `{"results":[]}`; exit-2 config errors print nothing to stdout.
 
 ## eval
 
-`skillcheck eval <path>` runs LLM behavioral eval cases on exactly one skill directory.
+`skillvet eval <path>` runs LLM behavioral eval cases on exactly one skill directory.
 
 - Manifest path: `<skill>/evals/evals.json` by default; `--evals <file>` overrides it (relative paths resolve against the current working directory). Input file paths are relative to the manifest's directory, so with the default manifest they live under `evals`.
-- Provider flags/env match review, plus `--judge-model` (env `SKILLCHECK_LLM_JUDGE_MODEL`, defaults to execution model). No `--strict`, no cache.
+- Provider flags/env match review, plus `--judge-model` (env `SKILLVET_LLM_JUDGE_MODEL`, defaults to execution model). No `--strict`, no cache.
 - Repeat trials: `--runs N` (default `1`, >= 1); `--pass-threshold T` (default `1.0`, `0 < T <= 1`). `pass_rate` = passed runs / N; case passes when no error occurred and `pass_rate >= T`.
 - Paired mode: `--paired` runs each case with the skill bundle and without it per run. Without-skill runs use the same user message/input/assertions/judge with system prompt `You are an AI agent completing a task. Answer the user's request. Return only the final answer.` and no bundle. Paired results include `without_skill`, `delta` (with pass rate minus without), `gain` (with passes, without fails), and `regression` (without passes, with fails). A paired case passes when the with-skill side passes and does not regress; any side/run error exits `3`.
 - Default single-run output is unchanged. Extended output appears only when `--runs > 1` or `--paired`, adding per-case `pass_rate`, `runs`, (when paired) `paired`, plus top-level `summary` and `assertion_hygiene`.
@@ -89,7 +89,7 @@ Key hard rules:
 - Manifest parse/schema errors abort before any provider call and exit `3`. Per-case input-file, execution-provider, judge, and verification errors are recorded on the case; remaining cases continue; final exit is `3` (precedence over case failures `1`).
 - Execution system message contains instructions plus the review bundle JSON, excluding the eval manifest and all case input files so expected outputs, assertions, and inputs are not sent as skill content. User message is compact JSON `{"prompt":"...","input_files":[{"path":"...","content":"...","truncated":false}]}`. Execution is single-turn, temperature `0`, no tools, no skill script execution.
 - Assertions run in manifest order against raw output and all must pass. The judge runs when `expected_output` is present and execution succeeded, even if assertions failed; it uses the judge model and strict JSON response `{"passed":bool,"reason":"...","evidence":"..."}` with non-empty reason and evidence. A case passes only when all assertions pass and (when run) the judge passes.
-- Optional verification scripts: a case may declare `verify` as a non-empty argv string array. It is never executed unless `--allow-verify-scripts` is passed; otherwise eval exits `2` before any provider call. When allowed, each run executes the argv without a shell in the skill root, with raw model output on stdin, `SKILLCHECK_CASE_ID` in the environment, and `--timeout` per command. Exit 0 passes; nonzero exit fails the run (`verify failed: exit code <N>`); start failure/timeout is a run error (exit `3`). Results include a `verify` object when verification ran: `{command, passed, exit_code, stdout, stderr, error}` (stdout/stderr capped at 65,536 bytes). A run passes only when assertions, verification (when configured), and judge (when configured) all pass. `compare` ignores `verify` fields.
+- Optional verification scripts: a case may declare `verify` as a non-empty argv string array. It is never executed unless `--allow-verify-scripts` is passed; otherwise eval exits `2` before any provider call. When allowed, each run executes the argv without a shell in the skill root, with raw model output on stdin, `SKILLVET_CASE_ID` in the environment, and `--timeout` per command. Exit 0 passes; nonzero exit fails the run (`verify failed: exit code <N>`); start failure/timeout is a run error (exit `3`). Results include a `verify` object when verification ran: `{command, passed, exit_code, stdout, stderr, error}` (stdout/stderr capped at 65,536 bytes). A run passes only when assertions, verification (when configured), and judge (when configured) all pass. `compare` ignores `verify` fields.
 - Human output: `eval: ok` when all pass, otherwise `eval: <passed>/<total> cases passed`, followed by one line per case in manifest order: `  pass <id>`, `  fail <id>: <reason>`, or `  error <id>: <error>`. Failure reasons join `assertion <type> failed: <value>`, `verify failed: exit code <N>`, and `judge failed: <reason>` with `; `. Extended non-paired lines use `(passed/total runs)`; paired lines use `(with w/N, without wo/N[, regression])`; when the manifest has assertions, an `assertion hygiene: N always_pass, N always_fail, N mixed, N unverifiable` line is appended.
 - JSON shape (default single-run): `{"results":[{"path":"...","cases":[{"id":"...","passed":bool,"output":"...","assertions":[{"type":"...","value":"...","passed":bool}],"judge":{"passed":bool,"reason":"...","evidence":"..."}|null,"error":"...","duration_ms":123,"usage":{"prompt_tokens":0,"completion_tokens":0,"total_tokens":0}}]}]}`. `results`, `cases`, `assertions` are arrays; `judge` is object or `null`; `error` is a string; `duration_ms` is non-negative wall-clock ms; `usage` aggregates execution and judge tokens (zeros when omitted). Pre-case exit-3 errors print `{"results":[]}`; exit-2 errors print nothing to stdout.
 - Extended JSON adds per-case `pass_rate`, `runs` (each with `passed`, `output`, `assertions`, `judge`, `error`, `duration_ms`, `usage`), and when paired `paired` (`without_skill` + `runs`, `delta`, `regression`, `gain`); top-level `summary` (`total_cases`, `passed_cases`, `failed_cases`, `error_cases`, `total_runs`, `passed_runs`, `failed_runs`, `error_runs`, `pass_rate`, `duration_ms`, `usage`, plus paired `with_skill`/`without_skill` side summaries, `delta`, `regressions`, `gains`); top-level `assertion_hygiene` (`[]` when no assertions), entries `{case_id, index, type, value, passed, failed, errors, status}` with status `always_pass`, `always_fail`, `mixed`, or `unverifiable`.
@@ -97,7 +97,7 @@ Key hard rules:
 
 ## trigger
 
-`skillcheck trigger <path>` evaluates whether a model activates a skill from its `name` and `description` only (no body, references, or scripts) for labeled queries.
+`skillvet trigger <path>` evaluates whether a model activates a skill from its `name` and `description` only (no body, references, or scripts) for labeled queries.
 
 - Manifest path: `<skill>/evals/triggers.json` by default; `--evals <file>` overrides it. Strict JSON object with required non-empty `cases`; unknown fields are errors:
 
@@ -122,10 +122,10 @@ Key hard rules:
 
 ## compare
 
-`skillcheck compare <current> <baseline>` runs eval cases against two skill directories and uses a blind LLM judge to compare anonymous outputs without revealing version identity.
+`skillvet compare <current> <baseline>` runs eval cases against two skill directories and uses a blind LLM judge to compare anonymous outputs without revealing version identity.
 
 - Eval manifest defaults to `<current>/evals/evals.json`; `--evals <file>` overrides it. Same case/input schema as eval; `verify` fields are ignored and never executed.
-- Provider flags/env match eval, including `--judge-model` (env `SKILLCHECK_LLM_JUDGE_MODEL`, default execution model); no cache.
+- Provider flags/env match eval, including `--judge-model` (env `SKILLVET_LLM_JUDGE_MODEL`, default execution model); no cache.
 - Per case, current executes first then baseline, each with its own skill bundle and the same user message. Deterministic assertions are evaluated per side (`passed` is true when all assertions pass; vacuous true with none).
 - Blind judge labels are deterministic by case index: even index maps `A=current, B=baseline`; odd index maps `A=baseline, B=current`. The mapping is never sent to the judge. Judge user message is compact JSON `{"prompt","output_a","output_b"}` plus `expected_output` when present, with no skill names/paths/version labels. Judge response must be strict JSON `{"winner":"A"|"B"|"tie","reason":"...","evidence":"..."}` with non-empty reason/evidence; winners map back to `current`/`baseline`/`tie`.
 - Human output: `compare: current <C>, baseline <B>, ties <T>` plus `, errors <E>` when > 0, then per case `  current|baseline|tie <id>: <reason>` or `  error <id>: <error>`.

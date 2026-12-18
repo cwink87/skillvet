@@ -1,4 +1,4 @@
-# Implementation Plan — skillcheck
+# Implementation Plan — skillvet
 
 **Approach:** TDD. For each task, write requirement-named acceptance tests first, run them to confirm failure, then implement until green. Tests assert behavior at the validator and CLI boundaries, not internal implementation.
 
@@ -9,7 +9,7 @@
 **Layout:**
 - `internal/skill`: validation model, parser, rules, reference warnings.
 - `internal/cli`: `Run(args []string, opts Options) int` with injectable stdout/stderr/env/TTY for black-box CLI tests; `Options{Stdout, Stderr io.Writer; Getenv func(string) string; StdoutIsTTY bool}`.
-- `cmd/skillcheck/main.go`: thin wiring to `os.Args`, `os.Stdout/Stderr`, `os.Getenv`, TTY detection via `os.Stdout.Stat()`.
+- `cmd/skillvet/main.go`: thin wiring to `os.Args`, `os.Stdout/Stderr`, `os.Getenv`, TTY detection via `os.Stdout.Stat()`.
 
 ---
 
@@ -47,7 +47,7 @@
 **Fail-to-pass check:** `mise exec -- go test ./internal/skill` fails (missing package/symbols or failing assertions) before implementation; passes after.
 
 **Implementation notes:**
-- `mise.toml`: `[tools] go = "1.27.4"`, `golangci-lint = "2.16.0"`; tasks `test = "go test ./..."`, `lint = "golangci-lint run"`, `build = "go build -o skillcheck ./cmd/skillcheck"` (writes `./skillcheck`).
+- `mise.toml`: `[tools] go = "1.27.4"`, `golangci-lint = "2.16.0"`; tasks `test = "go test ./..."`, `lint = "golangci-lint run"`, `build = "go build -o skillvet ./cmd/skillvet"` (writes `./skillvet`).
 - `.golangci.yml`: enable `govet`, `errcheck`, `staticcheck`, `gofmt`/`goimports`-equivalent checks; disable noisy linters.
 - CRLF→LF normalization; exact `---` delimiter lines; YAML parse into `map[string]any`/`yaml.Node`; mapping check; body extraction.
 - `Result{Path string; Valid bool; Errors, Warnings []Finding; IOFailure bool}`; `Finding{Code, Message string}`.
@@ -118,7 +118,7 @@
 **Declared file scope:**
 - `internal/cli/run_test.go` (tests first)
 - `internal/cli/run.go`
-- `cmd/skillcheck/main.go`
+- `cmd/skillvet/main.go`
 
 **Tests written first (must fail before implementation):**
 - `TestR11_MultiplePaths_AllValidatedInOrder`
@@ -147,7 +147,7 @@
 
 **Implementation notes:**
 - Cobra root with `SilenceUsage`/`SilenceErrors`, `CompletionOptions.DisableDefaultCmd = true`, custom `SetOut/SetErr`, custom help/usage templates meeting R13.7–R13.9, `SuggestionsMinimumDistance = 2`.
-- `validate` flags: `--json`, `-q/--quiet`, `--no-color`; root persistent `--help`, `-h`; root `--version` prints `skillcheck 0.1.0`.
+- `validate` flags: `--json`, `-q/--quiet`, `--no-color`; root persistent `--help`, `-h`; root `--version` prints `skillvet 0.1.0`.
 - Human/JSON renderers; color decision per R14.5; quiet per R14.4.
 - Exit-code aggregation: usage 2 handled by CLI; I/O 3 over validation 1 over valid 0.
 - `main.go` detects TTY via `os.Stdout.Stat().Mode()&os.ModeCharDevice != 0`.
@@ -167,7 +167,7 @@
 **Acceptance checks:**
 - README contains: mise commands, usage examples, exit codes 0/1/2/3, human/JSON output contract, full rule/error code table, warning codes, non-goals.
 - `mise run test`, `mise run lint`, `mise run build` succeed.
-- Manual black-box smoke checks of built binary (`./skillcheck validate` on valid/invalid temp skills, `--json`, `--help`, `--version`).
+- Manual black-box smoke checks of built binary (`./skillvet validate` on valid/invalid temp skills, `--json`, `--help`, `--version`).
 - File inventory check shows no undeclared files.
 
 **Final verification commands:**
@@ -272,7 +272,7 @@
 
 ---
 
-## Follow-up 3 — heuristic lint layer (`skillcheck lint`)
+## Follow-up 3 — heuristic lint layer (`skillvet lint`)
 
 **Scope:** add a separate advisory heuristic layer as the `lint` command. `validate` remains unchanged (output, codes, exit codes, tests). License linting/validation is excluded.
 
@@ -334,7 +334,7 @@
 
 ---
 
-## Follow-up 4 — corpus audit command (`skillcheck audit`)
+## Follow-up 4 — corpus audit command (`skillvet audit`)
 
 **Scope:** add a separate corpus-level audit command comparing multiple skill directories. `validate` and `lint` remain unchanged. Discovery is explicit skill directories only; no recursion. Checks: duplicate skill name, metadata key value conflicts, description duplicate/similarity, duplicate trigger phrases.
 
@@ -388,7 +388,7 @@
 
 ---
 
-## Follow-up 5 — LLM review command (`skillcheck review`)
+## Follow-up 5 — LLM review command (`skillvet review`)
 
 **Scope:** add an opt-in LLM-assisted rubric review command using an OpenAI-compatible HTTP endpoint. `validate`, `lint`, and `audit` remain unchanged. No network calls unless `review` is invoked with configured provider. Exactly one skill directory path.
 
@@ -443,7 +443,7 @@
 
 ---
 
-## Follow-up 6 — LLM eval command (`skillcheck eval`)
+## Follow-up 6 — LLM eval command (`skillvet eval`)
 
 **Scope:** add a separate single-run LLM behavioral evaluation command. `validate`, `lint`, `audit`, and `review` remain unchanged. Eval reads cases from `<skill>/evals/evals.json` by default (`--evals` overrides), runs each case once against an OpenAI-compatible chat endpoint with the full review bundle in the system message, grades with deterministic assertions plus an LLM judge when `expected_output` is present, and reports pass/fail results. No cache, no script execution, no paired runs or repeat trials.
 
@@ -475,7 +475,7 @@
 - `TestE7_Eval_ExitCodes`: all pass 0; assertion fail 1; judge fail 1; missing/extra args 2; unknown flag 2; missing base/model 2; invalid timeout 2; skill missing 3; manifest missing/invalid 3; unreadable API key file 3; case provider/judge error 3; error beats failure 1; `--json` pre-case exit-3 prints `{"results":[]}`; config error stdout empty even with `--json`.
 - `TestE8_Eval_HumanOutput_ExactFormat`: `eval: ok` + pass lines; `eval: P/T cases passed` + pass/fail/error lines; failed assertion reasons in order; judge failed reason; error lines; quiet suppresses human stdout.
 - `TestE8_Eval_JSONOutput_Schema`: `{results:[{path,cases:[{id,passed,output,assertions,judge,error}]}]}`, arrays, judge null/object, error strings, empty results on pre-case errors, no ANSI, one line + newline, `-q` does not suppress JSON.
-- `TestE8_Eval_ConfigAndFlags`: flags override env; `--judge-model` > `SKILLCHECK_LLM_JUDGE_MODEL` > execution model; API key file vs env; `--evals` override; timeout; repeated invocation calls provider twice (no cache); flags order-independent after `eval` and persistent flags before/after.
+- `TestE8_Eval_ConfigAndFlags`: flags override env; `--judge-model` > `SKILLVET_LLM_JUDGE_MODEL` > execution model; API key file vs env; `--evals` override; timeout; repeated invocation calls provider twice (no cache); flags order-independent after `eval` and persistent flags before/after.
 - `TestE8_Eval_QuietAndColor`: quiet behavior; FORCE_COLOR/NO_COLOR/--no-color/TTY color rules; JSON/help never colored.
 - `TestE8_Eval_Help`: `eval --help`, `eval -h`, `help eval`; root/concise help list `eval`; content includes flags/env vars/exit codes/URL; help ignores other args.
 - `TestE8_Eval_MissingAndExtraArgsUsage`: stderr error + eval usage + hint, stdout empty, exit 2.
@@ -646,7 +646,7 @@
 
 **Tests first (`internal/skill/eval_test.go` and `internal/cli/run_test.go`, must fail before implementation):**
 - Manifest `verify` schema validation; missing `--allow-verify-scripts` -> exit 2 before provider calls; no verify -> unchanged.
-- Execution: no shell argv, cwd skill root, stdin raw output, `SKILLCHECK_CASE_ID` env, stdout/stderr capture/truncation, exit 0 pass / nonzero fail / start-or-timeout error exit 3; pass combination with assertions/judge; failure reason `verify failed: exit code <N>`; runs/paired verify per run/side; JSON `verify` field present when run/omitted otherwise; help includes flag.
+- Execution: no shell argv, cwd skill root, stdin raw output, `SKILLVET_CASE_ID` env, stdout/stderr capture/truncation, exit 0 pass / nonzero fail / start-or-timeout error exit 3; pass combination with assertions/judge; failure reason `verify failed: exit code <N>`; runs/paired verify per run/side; JSON `verify` field present when run/omitted otherwise; help includes flag.
 
 **Implementation:** add `AllowVerifyScripts` option, manifest `verify` parsing, verification execution/result model, run pass/reason integration, CLI flag and JSON/human support.
 

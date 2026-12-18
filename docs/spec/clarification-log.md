@@ -3,9 +3,9 @@
 | ID | Type | Question | Answer | Resolution |
 |----|------|----------|--------|------------|
 | Q1 | Incompleteness | Does the draft intent brief match intent? | Confirmed as written. | Answered |
-| Q2 | Ambiguity | Tool/binary name? | `skillcheck`. | Answered |
+| Q2 | Ambiguity | Tool/binary name? | `skillvet`. | Answered |
 | Q3 | Ambiguity | How to treat spec recommendations? | Hard requirements = errors; recommendations = warnings. | Answered |
-| Q4 | Ambiguity | CLI command shape? | `skillcheck validate <path>...` plus `version`/`help`; global flags `--json`, `--no-color`, `-q`, `--version`, `-h/--help`. | Answered |
+| Q4 | Ambiguity | CLI command shape? | `skillvet validate <path>...` plus `version`/`help`; global flags `--json`, `--no-color`, `-q`, `--version`, `-h/--help`. | Answered |
 | Q5 | Ambiguity | `name` character set (spec says "unicode lowercase alphanumeric (`a-z`, `0-9`)" while reference validator accepts Unicode)? | ASCII only: `a-z`, `0-9`, hyphen. | Answered |
 | Q6 | Incompleteness | Unknown frontmatter fields? | Error on unknown fields. | Answered |
 | Q7 | Ambiguity | Lowercase `skill.md` fallback? | Require `SKILL.md` (spec-literal). | Answered |
@@ -13,7 +13,7 @@
 | Q9 | Incompleteness | Positional input semantics? | Skill directories only, one or more; no recursion; no direct `SKILL.md` file paths. | Answered |
 | Q10 | Ambiguity | Exit codes? | `0` valid, `1` validation failure, `2` usage error, `3` I/O failure. | Answered |
 | Q11 | Ambiguity | Output contract and JSON shape? | Confirmed proposed contract: reports to stdout, usage errors to stderr, human lines `<path>: valid\|invalid`, JSON object `{valid, results:[{path, valid, errors, warnings}]}`, `-q` suppresses human stdout, color rules. | Answered |
-| Q12 | Ambiguity | Go module path? | `github.com/cwink/skillcheck`. | Answered |
+| Q12 | Ambiguity | Go module path? | `github.com/cwink/skillvet`. | Answered |
 | Q13 | Ambiguity | What makes `allowed-tools` a valid space-separated string? | At least one non-whitespace token; any whitespace separates tokens; leading/trailing/multiple whitespace allowed; empty/whitespace-only is an error (`allowed-tools-format`). | Answered |
 | Q14 | Ambiguity | How to extract references from code blocks? | Only fenced/indented code-block lines whose trimmed content is exactly one path-like token; ignore shell commands and Markdown link syntax inside code blocks. | Answered |
 | Q15 | Ambiguity | Nested reference chain and cycle semantics? | Traverse existing local Markdown files only; direct references are allowed; any reference from a referenced file warns `reference-chain-too-deep`; ancestor targets warn `reference-cycle` and stop; non-Markdown targets are not traversed. | Answered |
@@ -36,7 +36,7 @@
 | Q31 | Incompleteness | How are eval outputs graded? | Deterministic assertions plus an LLM judge when `expected_output` is present. | Answered |
 | Q32 | Ambiguity | Eval run/exit contract? | Single run per case; pass/fail: exit 0 all pass, 1 any case fail, 2 usage/config, 3 input/provider; no advisory/strict mode. | Answered |
 | Q33 | Ambiguity | Eval manifest schema? | `{"cases":[{"id","prompt","expected_output"?,"assertions"?,"input_files"?}]}` with assertion types `contains|not_contains|regex|exact`; input files relative to the manifest directory. | Answered |
-| Q34 | Ambiguity | Judge trigger and model? | Judge runs only when `expected_output` is provided; `--judge-model`/`SKILLCHECK_LLM_JUDGE_MODEL` override the execution model, defaulting to `--model`. | Answered |
+| Q34 | Ambiguity | Judge trigger and model? | Judge runs only when `expected_output` is provided; `--judge-model`/`SKILLVET_LLM_JUDGE_MODEL` override the execution model, defaulting to `--model`. | Answered |
 | Q35 | Ambiguity | What skill content does the execution model receive? | Full review bundle (manifest + capped content) in the system message. | Answered |
 | Q36 | Ambiguity | Case error handling and output detail? | Continue remaining cases; provider/input error recorded on the case with exit 3 precedence; JSON includes model output, assertion results, and judge result/reason. | Answered |
 
@@ -48,10 +48,10 @@
 | Q41 | Ambiguity | Paired mode comparison and exit semantics? | `--paired` compares with skill vs without skill; exit `1` if any with-skill case fails or regresses; regressions reported with deltas/gains. | Answered |
 | Q42 | Ambiguity | Output shape for new modes? | Preserve default single-run JSON/human output unchanged; extend JSON for new modes with `runs`, `pass_rate`, `paired`, `summary`, `assertion_hygiene`; extend human output only when `--runs > 1` or `--paired`. | Answered |
 
-| Q43 | Ambiguity | Trigger evaluation command shape? | Separate `skillcheck trigger <path>` command; default `<skill>/evals/triggers.json` with `--evals` override. | Answered |
+| Q43 | Ambiguity | Trigger evaluation command shape? | Separate `skillvet trigger <path>` command; default `<skill>/evals/triggers.json` with `--evals` override. | Answered |
 | Q44 | Ambiguity | Trigger scoring? | Positive (`should_trigger: true`) passes when trigger rate >= T; negative passes when trigger rate < T; default T=0.5; report per-case/group/split rates. | Answered |
 | Q45 | Ambiguity | Verification scripts? | Case `verify` argv executed without a shell only with explicit `--allow-verify-scripts`; cwd skill root, stdin model output, exit 0 pass, capture stdout/stderr/exit. | Answered |
-| Q46 | Ambiguity | Blind version comparison? | Separate `skillcheck compare <current> <baseline>` using eval cases, deterministic anonymous A/B labels, judge returns `{winner:A|B|tie,reason,evidence}`, mapped back to current/baseline/tie. | Answered |
+| Q46 | Ambiguity | Blind version comparison? | Separate `skillvet compare <current> <baseline>` using eval cases, deterministic anonymous A/B labels, judge returns `{winner:A|B|tie,reason,evidence}`, mapped back to current/baseline/tie. | Answered |
 
 ## Assumptions (not asked, made explicit)
 
@@ -99,7 +99,7 @@
 | A40 | Prompt version `1`; rubric IDs: description-what-when, body-sections, compatibility-necessity, script-quality, reference-focus, split-advice; license excluded. | Matches agreed semantic review scope. |
 | A41 | Response content must be strict JSON object with `findings` array; unknown extra fields ignored; unknown rubric/severity/confidence or empty evidence/suggestion is error. | Validates untrusted model output deterministically. |
 | A42 | Findings dedupe by `(rubric_id,severity,confidence,evidence,suggestion)` and sort by rubric order then evidence, suggestion, severity, confidence. | Deterministic output regardless of model ordering. |
-| A43 | Cache dir `$XDG_CACHE_HOME/skillcheck/review` else `$HOME/.cache/skillcheck/review`; disabled if neither set; key SHA-256 of prompt version/model/normalized base URL/bundle JSON; corrupt entries treated as misses; write errors ignored. | Reproducible, best-effort cache. |
+| A43 | Cache dir `$XDG_CACHE_HOME/skillvet/review` else `$HOME/.cache/skillvet/review`; disabled if neither set; key SHA-256 of prompt version/model/normalized base URL/bundle JSON; corrupt entries treated as misses; write errors ignored. | Reproducible, best-effort cache. |
 | A44 | Review human finding lines display the finding severity (`warning` or `info`) as the label; JSON includes severity. | Reflects response schema while matching confirmed warning format. |
 | A45 | Eval manifest unknown fields (top-level, case, assertion) are errors; `cases` must be non-empty; case IDs unique; each case needs non-empty `assertions` or `expected_output`. | Strict schema catches typos and avoids vacuous cases. |
 | A46 | Eval assertions run in manifest order against raw output; all must pass; judge runs whenever `expected_output` exists and execution succeeded, even if assertions fail; case passes only if both pass. | Deterministic grading first; judge gives expected-output judgment even when assertions already failed. |
@@ -115,7 +115,7 @@
 | A56 | Human output prints every case (`pass`/`fail`/`error`) in manifest order with failure reasons and error messages; full raw output is in JSON only. | Human summary stays concise; JSON preserves diagnostics. |
 | A57 | Input-file `truncated` is true when any bytes were omitted due to per-file or total caps; empty files are not marked truncated. | Explicit truncation signal. |
 | A58 | Eval manifest requires at least one case and at least one grading criterion per case. | Avoids meaningless evals and vacuous passes. |
-| A59 | Judge model precedence: `--judge-model` > `SKILLCHECK_LLM_JUDGE_MODEL` > execution model. | Predictable override behavior. |
+| A59 | Judge model precedence: `--judge-model` > `SKILLVET_LLM_JUDGE_MODEL` > execution model. | Predictable override behavior. |
 | A60 | Eval pre-case exit-3 errors with `--json` print `{"results":[]}`; exit-2 config/usage errors print nothing to stdout; JSON is never colored and unaffected by `-q`. | Consistent machine-output contract and stdout/stderr separation. |
 | A61 | Lint grounding/verification/recovery use case-insensitive ASCII alphanumeric word-token prefix matching with the documented stem sets; this avoids substring false positives such as `data` inside `metadata`. | Deterministic, low-false-positive keyword matching. |
 | A62 | `reference-missing-load-guidance` is emitted once per skill only when at least one existing referenced Markdown file is traversed and `SKILL.md` lacks load cues (`read`, `load`, `consult`, `when`, `whenever`, `before`, `after`, `if`, `need`, `detail`); evidence is `body: no reference load guidance`. | Conditional loading guidance only matters when references exist; single skill-level finding avoids noise. |
@@ -138,7 +138,7 @@
 | A79 | Trigger response must be strict JSON with required boolean `trigger` and non-empty `reason`; invalid JSON/schema/provider failure is a run error; any run error fails the case and exits 3. | Deterministic validation of untrusted model output. |
 | A80 | Trigger JSON summary includes case/run counts, positive/negative rates and pass counts, and `splits` entries in order `train`, `validation`, `unsplit` for splits with cases; trigger human output shows per-case triggered/runs and positive/negative/split markers. | Deterministic activation reporting and train/validation stats. |
 | A81 | Eval case `verify` is optional non-empty argv string array; unknown fields remain errors. `--allow-verify-scripts` defaults false; any verify present without it is a config error exit 2 before provider calls. | Explicit opt-in preserves default no-script-execution safety. |
-| A82 | Verification runs via argv without a shell, cwd skill root, stdin raw model output, inherited env plus `SKILLCHECK_CASE_ID`, timeout `--timeout`; stdout/stderr capped at 65,536 bytes; exit 0 pass, nonzero failure, start/timeout error is a run error exit 3. | Bounded, shell-free verification with clear failure semantics. |
+| A82 | Verification runs via argv without a shell, cwd skill root, stdin raw model output, inherited env plus `SKILLVET_CASE_ID`, timeout `--timeout`; stdout/stderr capped at 65,536 bytes; exit 0 pass, nonzero failure, start/timeout error is a run error exit 3. | Bounded, shell-free verification with clear failure semantics. |
 | A83 | Verification result `{command,passed,exit_code,stdout,stderr,error}` appears on run/case when verification ran, omitted otherwise; run passes iff assertions+verify+judge pass; verify failure reason `verify failed: exit code <N>`; runs/paired execute verify per run/side; assertion hygiene unchanged. | Keeps default output unchanged and integrates verification into pass rules. |
 | A84 | `compare` accepts current and baseline skill dirs; manifest defaults to current skill's `evals/evals.json` with `--evals` override; same manifest/input schema as eval; `verify` fields are ignored (never executed); no cache. | Reuses eval case definition while keeping comparison read-only/safe. |
 | A85 | Compare provider config matches eval including `--judge-model` defaulting to execution model; flags/env/exit validation same as eval. | Consistent provider behavior across LLM commands. |

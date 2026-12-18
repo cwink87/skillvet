@@ -1,4 +1,4 @@
-module github.com/cwink/skillcheck
+module github.com/cwink/skillvet
 
 go 1.27.4
 

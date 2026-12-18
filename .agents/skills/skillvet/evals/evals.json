@@ -2,7 +2,7 @@
   "cases": [
     {
       "id": "validate-exit-codes",
-      "prompt": "Using the skill instructions, list the exit codes for skillcheck validate and explain which code wins when both I/O and validation failures occur. Keep it short.",
+      "prompt": "Using the skill instructions, list the exit codes for skillvet validate and explain which code wins when both I/O and validation failures occur. Keep it short.",
       "assertions": [
         {
           "type": "contains",
@@ -32,8 +32,8 @@
     },
     {
       "id": "review-provider-config",
-      "prompt": "How do you configure skillcheck review to use an OpenAI-compatible endpoint and an API key file? What should the API key file contain, and what environment variable is the fallback? Answer concisely.",
-      "expected_output": "Run skillcheck review <path> with --base-url and --model, and pass --api-key-file pointing to a plain text file containing only the trimmed API key, with no Bearer prefix. If no key file is used, set SKILLCHECK_LLM_API_KEY. Flags override environment variables.",
+      "prompt": "How do you configure skillvet review to use an OpenAI-compatible endpoint and an API key file? What should the API key file contain, and what environment variable is the fallback? Answer concisely.",
+      "expected_output": "Run skillvet review <path> with --base-url and --model, and pass --api-key-file pointing to a plain text file containing only the trimmed API key, with no Bearer prefix. If no key file is used, set SKILLVET_LLM_API_KEY. Flags override environment variables.",
       "assertions": [
         {
           "type": "contains",
@@ -49,13 +49,13 @@
         },
         {
           "type": "contains",
-          "value": "SKILLCHECK_LLM_API_KEY"
+          "value": "SKILLVET_LLM_API_KEY"
         }
       ]
     },
     {
       "id": "eval-manifest-and-cache",
-      "prompt": "Where does skillcheck eval read cases by default, how are input_files paths resolved, and does eval cache responses? Answer concisely.",
+      "prompt": "Where does skillvet eval read cases by default, how are input_files paths resolved, and does eval cache responses? Answer concisely.",
       "assertions": [
         {
           "type": "contains",
@@ -77,12 +77,12 @@
     },
     {
       "id": "trigger-evaluation",
-      "prompt": "How do you run skillcheck trigger, where are trigger cases read by default, and how are positive and negative cases scored? Answer concisely.",
-      "expected_output": "Run skillcheck trigger <path>. Cases default to evals/triggers.json and can be overridden with --evals. Each case has a query, required should_trigger boolean, and optional train/validation split. Requests send only name, description, and query. trigger_rate is triggered runs divided by --runs. Positive cases pass when trigger_rate >= --pass-threshold (default 0.5); negative cases pass when trigger_rate < threshold.",
+      "prompt": "How do you run skillvet trigger, where are trigger cases read by default, and how are positive and negative cases scored? Answer concisely.",
+      "expected_output": "Run skillvet trigger <path>. Cases default to evals/triggers.json and can be overridden with --evals. Each case has a query, required should_trigger boolean, and optional train/validation split. Requests send only name, description, and query. trigger_rate is triggered runs divided by --runs. Positive cases pass when trigger_rate >= --pass-threshold (default 0.5); negative cases pass when trigger_rate < threshold.",
       "assertions": [
         {
           "type": "contains",
-          "value": "skillcheck trigger"
+          "value": "skillvet trigger"
         },
         {
           "type": "contains",
@@ -112,7 +112,7 @@
     },
     {
       "id": "eval-runs-paired",
-      "prompt": "What do --runs, --pass-threshold, and --paired do in skillcheck eval, when does extended output appear, and what does a paired case report? Answer concisely.",
+      "prompt": "What do --runs, --pass-threshold, and --paired do in skillvet eval, when does extended output appear, and what does a paired case report? Answer concisely.",
       "expected_output": "eval --runs N repeats each case N times and --pass-threshold T sets the pass rate needed (default 1.0). A case passes when there are no errors and pass_rate >= T. --paired also runs each case without the skill bundle and reports without_skill, delta, gain, and regression; a paired case passes when the with-skill side passes and does not regress. Extended output appears only when --runs > 1 or --paired, adding pass_rate, runs, paired, top-level summary, and assertion_hygiene.",
       "assertions": [
         {
@@ -143,8 +143,8 @@
     },
     {
       "id": "eval-verify-scripts",
-      "prompt": "How do skillcheck eval verification scripts work? Cover the manifest field, opt-in flag, execution environment, failure behavior, and whether compare runs them. Answer concisely.",
-      "expected_output": "A case can declare verify as a non-empty argv string array, but it is never executed unless --allow-verify-scripts is passed; without the flag eval exits 2 before provider calls. When allowed, each run executes the argv without a shell in the skill root, with raw model output on stdin, SKILLCHECK_CASE_ID set, and --timeout per command. Exit 0 passes, nonzero exit fails the run with verify failed: exit code N, and start/timeout errors are case errors exiting 3. compare ignores verify fields.",
+      "prompt": "How do skillvet eval verification scripts work? Cover the manifest field, opt-in flag, execution environment, failure behavior, and whether compare runs them. Answer concisely.",
+      "expected_output": "A case can declare verify as a non-empty argv string array, but it is never executed unless --allow-verify-scripts is passed; without the flag eval exits 2 before provider calls. When allowed, each run executes the argv without a shell in the skill root, with raw model output on stdin, SKILLVET_CASE_ID set, and --timeout per command. Exit 0 passes, nonzero exit fails the run with verify failed: exit code N, and start/timeout errors are case errors exiting 3. compare ignores verify fields.",
       "assertions": [
         {
           "type": "contains",
@@ -156,7 +156,7 @@
         },
         {
           "type": "contains",
-          "value": "SKILLCHECK_CASE_ID"
+          "value": "SKILLVET_CASE_ID"
         },
         {
           "type": "contains",
@@ -174,8 +174,8 @@
     },
     {
       "id": "compare-blind-judge",
-      "prompt": "Describe what skillcheck compare does, where it reads eval cases, how the blind judge labels outputs, and what exit code 0 means. Answer concisely.",
-      "expected_output": "skillcheck compare <current> <baseline> runs eval cases from current's evals/evals.json by default (override with --evals) against both versions, then a blind judge sees anonymous A/B outputs. Labels alternate by case index: even index maps A=current and B=baseline; odd index maps A=baseline and B=current; mapping is never sent to the judge and winners map back to current, baseline, or tie. Exit code 0 means the comparison ran without case errors regardless of wins or ties.",
+      "prompt": "Describe what skillvet compare does, where it reads eval cases, how the blind judge labels outputs, and what exit code 0 means. Answer concisely.",
+      "expected_output": "skillvet compare <current> <baseline> runs eval cases from current's evals/evals.json by default (override with --evals) against both versions, then a blind judge sees anonymous A/B outputs. Labels alternate by case index: even index maps A=current and B=baseline; odd index maps A=baseline and B=current; mapping is never sent to the judge and winners map back to current, baseline, or tie. Exit code 0 means the comparison ran without case errors regardless of wins or ties.",
       "assertions": [
         {
           "type": "contains",

@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/cwink/skillcheck/internal/cli"
+	"github.com/cwink/skillvet/internal/cli"
 )
 
 func main() {

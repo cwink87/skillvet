@@ -707,7 +707,7 @@ func runEvalVerify(opts EvalOptions, skillAbs, caseID string, argv []string, out
 	cmd.Dir = skillAbs
 	cmd.WaitDelay = 100 * time.Millisecond
 	cmd.Stdin = strings.NewReader(output)
-	cmd.Env = append(os.Environ(), "SKILLCHECK_CASE_ID="+caseID)
+	cmd.Env = append(os.Environ(), "SKILLVET_CASE_ID="+caseID)
 	stdout := &cappedBuffer{limit: 65536}
 	stderr := &cappedBuffer{limit: 65536}
 	cmd.Stdout = stdout

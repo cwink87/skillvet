@@ -1,4 +1,4 @@
-# Audit Log — skillcheck
+# Audit Log — skillvet
 
 ## Approvals
 
@@ -15,7 +15,7 @@
 1. **Task 1.1 (R1–R2):** `internal/skill/validate_test.go` written first. `mise exec -- go test ./internal/skill` failed with `no non-test Go files` before implementation. Implemented `types.go`, `parse.go`, `validate.go`; tests passed.
 2. **Task 1.2 (R3–R9):** field-rule tests appended and run first; failed assertions on missing validation. Implemented field rules in `validate.go`; tests passed.
 3. **Task 1.3 (R10):** warning tests appended and run first; failed assertions (`got []`). Implemented `references.go` + warning hook; tests passed.
-4. **Task 2.1 (R11–R15):** `internal/cli/run_test.go` written first. `mise exec -- go test ./internal/cli` failed with `no non-test Go files` before implementation. Implemented `internal/cli/run.go` and `cmd/skillcheck/main.go`; tests passed after fixing one test bug (below).
+4. **Task 2.1 (R11–R15):** `internal/cli/run_test.go` written first. `mise exec -- go test ./internal/cli` failed with `no non-test Go files` before implementation. Implemented `internal/cli/run.go` and `cmd/skillvet/main.go`; tests passed after fixing one test bug (below).
 5. **Task 2.2 (R16–R17):** README test appended and failed (`no such file or directory: ../../README.md`). Wrote `README.md`; test passed.
 
 ## Test review (vacuity/hacking)
@@ -29,7 +29,7 @@
 ### Block 1 (validator core)
 - `mise.toml` — pinned Go 1.27.4, golangci-lint 2.16.0; tasks `test`, `lint`, `build`.
 - `.golangci.yml` — standard linters + gofmt formatter.
-- `go.mod`, `go.sum` — module `github.com/cwink/skillcheck`; deps `gopkg.in/yaml.v3`, `github.com/spf13/cobra`.
+- `go.mod`, `go.sum` — module `github.com/cwink/skillvet`; deps `gopkg.in/yaml.v3`, `github.com/spf13/cobra`.
 - `internal/skill/types.go` — `Finding`, `Result`, add/finalize helpers.
 - `internal/skill/parse.go` — CRLF normalization, exact `---` delimiters, YAML mapping parse, recursive duplicate-key detection, body extraction.
 - `internal/skill/validate.go` — path/`SKILL.md` checks, field rules (name, description, license, compatibility, metadata, allowed-tools), unknown-field checks.
@@ -38,7 +38,7 @@
 
 ### Block 2 (CLI + docs)
 - `internal/cli/run.go` — Cobra CLI (`validate`, `help`, root `--version`, persistent `--json`/`-q/--quiet`/`--no-color`), custom no-args concise help, exit codes 0/1/2/3, human/JSON renderers, color detection.
-- `cmd/skillcheck/main.go` — process wiring and TTY detection.
+- `cmd/skillvet/main.go` — process wiring and TTY detection.
 - `internal/cli/run_test.go` — R11–R17 requirement tests.
 - `README.md` — usage, flags, exit codes, output contracts, all rule/warning codes, non-goals, mise commands.
 - `docs/spec/audit-log.md` — this file.
@@ -49,9 +49,9 @@ Commands run from repo root:
 
 ```text
 $ mise exec -- go test ./...
-?   	github.com/cwink/skillcheck/cmd/skillcheck	[no test files]
-ok  	github.com/cwink/skillcheck/internal/cli	0.020s
-ok  	github.com/cwink/skillcheck/internal/skill	0.030s
+?   	github.com/cwink/skillvet/cmd/skillvet	[no test files]
+ok  	github.com/cwink/skillvet/internal/cli	0.020s
+ok  	github.com/cwink/skillvet/internal/skill	0.030s
 
 $ mise exec -- go vet ./...
 (no output, exit 0)
@@ -69,7 +69,7 @@ $ mise run test && mise run lint && mise run build
 ```
 
 - Test count: 75 top-level `--- PASS` tests (plus subtests), 0 failures.
-- Manual smoke: built binary validated a temp skill (`exit=0`, human and JSON outputs), `--version` printed `skillcheck 0.1.0`, `--help` printed root help.
+- Manual smoke: built binary validated a temp skill (`exit=0`, human and JSON outputs), `--version` printed `skillvet 0.1.0`, `--help` printed root help.
 - File inventory (`git status --porcelain`):
   ```text
    D ai-coding-agent-workflow-research.md   (pre-existing)
@@ -120,8 +120,8 @@ $ mise run test && mise run lint && mise run build
 ## Follow-up fix (build task output)
 
 - **Issue:** `mise run build` ran `go build ./...`, which compiles packages without writing a binary.
-- **Change:** `mise.toml` build task now runs `go build -o skillcheck ./cmd/skillcheck`; `.gitignore` ignores `/skillcheck`; README documents that `mise run build` writes `./skillcheck`; R16.1/R16.3 updated; `TestR16_MiseConfig_PinsToolsAndTasks` asserts the build command (failed before the change).
-- **Verification:** `mise run build` produced `./skillcheck`; `./skillcheck --version` printed `skillcheck 0.1.0`; full test/vet/lint suite green.
+- **Change:** `mise.toml` build task now runs `go build -o skillvet ./cmd/skillvet`; `.gitignore` ignores `/skillvet`; README documents that `mise run build` writes `./skillvet`; R16.1/R16.3 updated; `TestR16_MiseConfig_PinsToolsAndTasks` asserts the build command (failed before the change).
+- **Verification:** `mise run build` produced `./skillvet`; `./skillvet --version` printed `skillvet 0.1.0`; full test/vet/lint suite green.
 
 ## Spec–code drift check
 
@@ -152,8 +152,8 @@ $ mise run test && mise run lint && mise run build
 
 ```text
 $ mise exec -- go test ./...
-ok  	github.com/cwink/skillcheck/internal/cli	0.018s
-ok  	github.com/cwink/skillcheck/internal/skill	0.039s
+ok  	github.com/cwink/skillvet/internal/cli	0.018s
+ok  	github.com/cwink/skillvet/internal/skill	0.039s
 
 $ mise exec -- go vet ./...
 (no output, exit 0)
@@ -165,7 +165,7 @@ $ mise exec -- golangci-lint run
 0 issues.
 
 $ mise run test && mise run lint && mise run build
-all pass; build wrote ./skillcheck
+all pass; build wrote ./skillvet
 ```
 
 - Test count: 90 top-level `--- PASS` tests, 0 failures.
@@ -189,7 +189,7 @@ all pass; build wrote ./skillcheck
 - **Regressions:** 0 existing tests weakened; all prior tests still pass.
 - **Human calibration:** predicted all tests pass after implementation; actual 157/157 pass, 0 failures.
 
-## Follow-up 3 — heuristic lint layer (`skillcheck lint`)
+## Follow-up 3 — heuristic lint layer (`skillvet lint`)
 
 **Approvals:** Clarification Q17–Q20 answered; lint spec (L1–L8, AC23–AC29, assumptions A20–A26) and Follow-up 3 plan approved by user before implementation.
 
@@ -197,7 +197,7 @@ all pass; build wrote ./skillcheck
 
 1. **Task L-A (lint core):** Added `internal/skill/lint_test.go` first; `mise exec -- go test ./internal/skill` failed with undefined `skill.Lint`/`skill.LintFinding`. Implemented `internal/skill/lint.go`; tests passed after two test-fixture corrections (preserve matched prefix casing in message; make non-Markdown fixture script valid so it isolates reference-focus behavior).
 2. **Task L-B (lint CLI):** Appended `TestL7_*`/`TestL8_*` tests to `internal/cli/run_test.go` first; `mise exec -- go test ./internal/cli` failed with `unknown command "lint"` / `unknown flag: --strict`. Implemented `newLintCmd`, `runLint`, dedicated lint human/JSON renderers, `errMissingLintPaths`, root/concise help updates; tests passed.
-3. **Task L-C (docs):** Extended `TestR17_README_CoversRequiredTopics` with lint topics first; failed (`README.md missing "skillcheck lint"`). Updated `README.md`; test passed.
+3. **Task L-C (docs):** Extended `TestR17_README_CoversRequiredTopics` with lint topics first; failed (`README.md missing "skillvet lint"`). Updated `README.md`; test passed.
 
 ### Changes
 
@@ -212,8 +212,8 @@ all pass; build wrote ./skillcheck
 
 ```text
 $ mise exec -- go test ./...
-ok  	github.com/cwink/skillcheck/internal/cli	0.020s
-ok  	github.com/cwink/skillcheck/internal/skill	0.078s
+ok  	github.com/cwink/skillvet/internal/cli	0.020s
+ok  	github.com/cwink/skillvet/internal/skill	0.078s
 
 $ mise exec -- go vet ./...
 (no output, exit 0)
@@ -225,7 +225,7 @@ $ mise exec -- golangci-lint run
 0 issues.
 
 $ mise run test && mise run lint && mise run build
-all pass; build wrote ./skillcheck
+all pass; build wrote ./skillvet
 ```
 
 - Test count: 117 top-level `--- PASS` tests, 0 failures.
@@ -251,7 +251,7 @@ all pass; build wrote ./skillcheck
 - **Regressions:** 0 existing tests weakened; `validate` output/exit contract unchanged.
 - **Human calibration:** predicted all tests pass after implementation; actual 157/157 pass, 0 failures.
 
-## Follow-up 4 — corpus audit command (`skillcheck audit`)
+## Follow-up 4 — corpus audit command (`skillvet audit`)
 
 **Approvals:** Clarification Q21–Q24 answered; audit spec (C1–C8, AC30–AC35, assumptions A27–A34) and Follow-up 4 plan approved by user before implementation.
 
@@ -259,7 +259,7 @@ all pass; build wrote ./skillcheck
 
 1. **Task C-A (audit core):** Added `internal/skill/audit_test.go` first; `mise exec -- go test ./internal/skill` failed with undefined `skill.Audit`/`skill.AuditFinding`. Implemented `internal/skill/audit.go`; tests passed.
 2. **Task C-B (audit CLI):** Appended `TestC7_*`/`TestC8_*` tests to `internal/cli/run_test.go` first; `mise exec -- go test ./internal/cli` failed with `unknown command "audit"` / `unknown flag: --strict`. Implemented `newAuditCmd`, `runAudit`, dedicated audit human/JSON renderers, `errMissingAuditPaths`, root/concise help updates; tests passed.
-3. **Task C-C (docs):** Extended `TestR17_README_CoversRequiredTopics` with audit topics first; failed (`README.md missing "skillcheck audit"`). Updated `README.md`; test passed.
+3. **Task C-C (docs):** Extended `TestR17_README_CoversRequiredTopics` with audit topics first; failed (`README.md missing "skillvet audit"`). Updated `README.md`; test passed.
 
 ### Changes
 
@@ -274,8 +274,8 @@ all pass; build wrote ./skillcheck
 
 ```text
 $ mise exec -- go test ./...
-ok  	github.com/cwink/skillcheck/internal/cli	0.025s
-ok  	github.com/cwink/skillcheck/internal/skill	0.087s
+ok  	github.com/cwink/skillvet/internal/cli	0.025s
+ok  	github.com/cwink/skillvet/internal/skill	0.087s
 
 $ mise exec -- go vet ./...
 (no output, exit 0)
@@ -287,7 +287,7 @@ $ mise exec -- golangci-lint run
 0 issues.
 
 $ mise run test && mise run lint && mise run build
-all pass; build wrote ./skillcheck
+all pass; build wrote ./skillvet
 ```
 
 - Test count: 140 top-level `--- PASS` tests, 0 failures.
@@ -313,7 +313,7 @@ all pass; build wrote ./skillcheck
 - **Regressions:** 0 existing tests weakened; validate/lint output/exit contracts unchanged.
 - **Human calibration:** predicted all tests pass after implementation; actual 157/157 pass, 0 failures.
 
-## Follow-up 5 — LLM review command (`skillcheck review`)
+## Follow-up 5 — LLM review command (`skillvet review`)
 
 **Approvals:** Clarification Q25–Q28 answered; review spec (V1–V8, AC36–AC41, assumptions A35–A44) and Follow-up 5 plan approved by user before implementation.
 
@@ -321,7 +321,7 @@ all pass; build wrote ./skillcheck
 
 1. **Task V-A (review core):** Added `internal/skill/review_test.go` first; `mise exec -- go test ./internal/skill` failed with undefined `skill.Review`/`skill.ReviewOptions`. Implemented `internal/skill/review.go`; tests passed after fixing the test helper so empty findings serialize as `[]` rather than `null`.
 2. **Task V-B (review CLI):** Appended `TestV7_*`/`TestV8_*` tests to `internal/cli/run_test.go` first; `mise exec -- go test ./internal/cli` failed with `unknown command "review"` / `unknown flag: --base-url`. Implemented `newReviewCmd`, `runReview`, review human/JSON renderers, config/env resolution, cache dir resolution, `errReviewArgs`, root/concise help updates; tests passed after fixing `--no-cache` flag placement in the cache test.
-3. **Task V-C (docs):** Extended `TestR17_README_CoversRequiredTopics` with review topics first; failed (`README.md missing "skillcheck review"`). Updated `README.md`; test passed.
+3. **Task V-C (docs):** Extended `TestR17_README_CoversRequiredTopics` with review topics first; failed (`README.md missing "skillvet review"`). Updated `README.md`; test passed.
 
 ### Changes
 
@@ -336,8 +336,8 @@ all pass; build wrote ./skillcheck
 
 ```text
 $ mise exec -- go test ./...
-ok  	github.com/cwink/skillcheck/internal/cli	0.267s
-ok  	github.com/cwink/skillcheck/internal/skill	0.338s
+ok  	github.com/cwink/skillvet/internal/cli	0.267s
+ok  	github.com/cwink/skillvet/internal/skill	0.338s
 
 $ mise exec -- go vet ./...
 (no output, exit 0)
@@ -349,7 +349,7 @@ $ mise exec -- golangci-lint run
 0 issues.
 
 $ mise run test && mise run lint && mise run build
-all pass; build wrote ./skillcheck
+all pass; build wrote ./skillvet
 ```
 
 - Test count: 157 top-level `--- PASS` tests, 0 failures.
@@ -374,7 +374,7 @@ all pass; build wrote ./skillcheck
 - **Regressions:** 0 existing tests weakened; validate/lint/audit output/exit contracts unchanged.
 - **Human calibration:** predicted all tests pass after implementation; actual 157/157 pass, 0 failures.
 
-## Follow-up 6 — LLM eval command (`skillcheck eval`)
+## Follow-up 6 — LLM eval command (`skillvet eval`)
 
 **Approvals:** Clarification Q29–Q36 answered; eval spec (E1–E8, AC42–AC50, assumptions A45–A60) and Follow-up 6 plan approved by user before implementation.
 
@@ -382,7 +382,7 @@ all pass; build wrote ./skillcheck
 
 1. **Task E-A (eval core):** Added `internal/skill/eval_test.go` first; `mise exec -- go test ./internal/skill` failed with undefined `skill.Eval`/`skill.EvalOptions`. Implemented `internal/skill/eval.go` and shared provider helper `internal/skill/llm.go` (with `review.go` refactored to use it); fixed test fixture paths for manifest-relative input files and a `not_contains` assertion fixture. Tests passed.
 2. **Task E-B (eval CLI):** Appended `TestE7_*`/`TestE8_*` tests to `internal/cli/run_test.go` first; `mise exec -- go test ./internal/cli` failed with `unknown command "eval"` / `unknown flag: --base-url`. Implemented `newEvalCmd`, `runEval`, eval human/JSON renderers, config/env/judge-model resolution, `errEvalArgs`, root/concise help updates; tests passed.
-3. **Task E-C (docs):** Extended `TestR17_README_CoversRequiredTopics` with eval topics first; failed (`README.md missing "skillcheck eval"`). Updated `README.md`; test passed.
+3. **Task E-C (docs):** Extended `TestR17_README_CoversRequiredTopics` with eval topics first; failed (`README.md missing "skillvet eval"`). Updated `README.md`; test passed.
 
 ### Changes
 
@@ -399,8 +399,8 @@ all pass; build wrote ./skillcheck
 
 ```text
 $ mise exec -- go test -count=1 ./...
-ok  	github.com/cwink/skillcheck/internal/cli	0.492s
-ok  	github.com/cwink/skillcheck/internal/skill	0.633s
+ok  	github.com/cwink/skillvet/internal/cli	0.492s
+ok  	github.com/cwink/skillvet/internal/skill	0.633s
 
 $ mise exec -- go vet ./...
 (no output, exit 0)
@@ -412,7 +412,7 @@ $ mise exec -- golangci-lint run
 0 issues.
 
 $ mise run test && mise run lint && mise run build
-all pass; build wrote ./skillcheck
+all pass; build wrote ./skillvet
 ```
 
 - Test count: 172 top-level `--- PASS` tests, 0 failures.
@@ -467,8 +467,8 @@ all pass; build wrote ./skillcheck
 
 ```text
 $ mise exec -- go test ./...
-ok  	github.com/cwink/skillcheck/internal/cli	0.491s
-ok  	github.com/cwink/skillcheck/internal/skill	0.663s
+ok  	github.com/cwink/skillvet/internal/cli	0.491s
+ok  	github.com/cwink/skillvet/internal/skill	0.663s
 
 $ mise exec -- go vet ./...
 (no output, exit 0)
@@ -480,11 +480,11 @@ $ mise exec -- golangci-lint run
 0 issues.
 
 $ mise run test && mise run lint && mise run build
-all pass; build wrote ./skillcheck
+all pass; build wrote ./skillvet
 ```
 
 - Test count: 180 top-level `--- PASS` tests, 0 failures.
-- Smoke: `skillcheck validate`/`lint` on `.agents/skills/skillcheck` and `.agents/skills/idea-to-implementation` remain clean.
+- Smoke: `skillvet validate`/`lint` on `.agents/skills/skillvet` and `.agents/skills/idea-to-implementation` remain clean.
 - File inventory: modified files match declared Follow-up 7 scope (`internal/skill/{lint,lint_test,review,review_test,llm,eval,eval_test}.go`, `internal/cli/{run,run_test}.go`, `README.md`, `NOTES.md`, `docs/spec/*`). Untracked `.agents/skills/idea-to-implementation/` and research docs remain untouched.
 
 ### Follow-up 7 requirement evidence
@@ -524,8 +524,8 @@ all pass; build wrote ./skillcheck
 
 ```text
 $ mise exec -- go test ./...
-ok  	github.com/cwink/skillcheck/internal/cli	0.531s
-ok  	github.com/cwink/skillcheck/internal/skill	(cached)
+ok  	github.com/cwink/skillvet/internal/cli	0.531s
+ok  	github.com/cwink/skillvet/internal/skill	(cached)
 
 $ mise exec -- go vet ./...
 (no output, exit 0)
@@ -537,11 +537,11 @@ $ mise exec -- golangci-lint run
 0 issues.
 
 $ mise run test && mise run lint && mise run build
-all pass; build wrote ./skillcheck
+all pass; build wrote ./skillvet
 ```
 
 - Test count: 186 top-level `--- PASS` tests, 0 failures.
-- Smoke: `skillcheck validate`/`lint` on `.agents/skills/skillcheck` and `.agents/skills/idea-to-implementation` remain clean.
+- Smoke: `skillvet validate`/`lint` on `.agents/skills/skillvet` and `.agents/skills/idea-to-implementation` remain clean.
 - File inventory: modified files match declared Follow-up 8 scope (`internal/skill/{eval,eval_test}.go`, `internal/cli/{run,run_test}.go`, `README.md`, `NOTES.md`, `docs/spec/*`). Untracked `.agents/skills/idea-to-implementation/` and research docs remain untouched.
 
 ### Follow-up 8 requirement evidence
@@ -586,8 +586,8 @@ all pass; build wrote ./skillcheck
 
 ```text
 $ mise exec -- go test ./...
-ok  	github.com/cwink/skillcheck/internal/cli	0.610s
-ok  	github.com/cwink/skillcheck/internal/skill	(cached)
+ok  	github.com/cwink/skillvet/internal/cli	0.610s
+ok  	github.com/cwink/skillvet/internal/skill	(cached)
 
 $ mise exec -- go vet ./...
 (no output, exit 0)
@@ -599,11 +599,11 @@ $ mise exec -- golangci-lint run
 0 issues.
 
 $ mise run test && mise run lint && mise run build
-all pass; build wrote ./skillcheck
+all pass; build wrote ./skillvet
 ```
 
 - Test count: 197 top-level `--- PASS` tests, 0 failures.
-- Smoke: root help lists `trigger` and `compare`; `skillcheck validate`/`lint` on `.agents/skills/skillcheck` and `.agents/skills/idea-to-implementation` remain clean.
+- Smoke: root help lists `trigger` and `compare`; `skillvet validate`/`lint` on `.agents/skills/skillvet` and `.agents/skills/idea-to-implementation` remain clean.
 - File inventory: modified/added files match declared Follow-up 9 scope (`internal/skill/{trigger,trigger_test,compare,compare_test,eval,eval_test}.go`, `internal/cli/{run,run_test}.go`, `README.md`, `NOTES.md`, `docs/spec/*`). Untracked `.agents/skills/idea-to-implementation/` and research docs remain untouched.
 
 ### Follow-up 9 requirement evidence

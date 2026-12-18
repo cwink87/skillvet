@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cwink/skillcheck/internal/skill"
+	"github.com/cwink/skillvet/internal/skill"
 )
 
 func makeLintSkill(t *testing.T, content string) string {

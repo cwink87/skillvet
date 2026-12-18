@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/cwink/skillcheck/internal/skill"
+	"github.com/cwink/skillvet/internal/skill"
 )
 
 type evalRequest struct {
@@ -1770,7 +1770,7 @@ func TestX2_Eval_VerifyExecution(t *testing.T) {
 			"assertions": []map[string]any{
 				{"type": "contains", "value": "ok"},
 			},
-			"verify": []string{"sh", "-c", `test "$SKILLCHECK_CASE_ID" = verify-case && test -f SKILL.md && grep -q ok`},
+			"verify": []string{"sh", "-c", `test "$SKILLVET_CASE_ID" = verify-case && test -f SKILL.md && grep -q ok`},
 		}))
 		server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
 			return http.StatusOK, chatEnvelopeUsage("ok", 3, 2, 5)

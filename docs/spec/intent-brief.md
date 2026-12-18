@@ -1,9 +1,9 @@
-# Intent Brief — skillcheck
+# Intent Brief — skillvet
 
 **Status:** Confirmed by user (Round 1).
 
 **Idea (3 sentences):**
-1. What it is: `skillcheck` is a Go CLI that validates Agent Skills directories against the complete `agentskills.io` specification.
+1. What it is: `skillvet` is a Go CLI that validates Agent Skills directories against the complete `agentskills.io` specification.
 2. Who it is for: Skill authors and CI pipelines that need fast, reliable, script-friendly validation.
 3. What problem it solves: There is no standalone, clig.dev-compliant validator that checks the full spec and reports actionable diagnostics.
 
@@ -21,7 +21,7 @@
 - Interactive prompts or a progress UI.
 
 **Known constraints:**
-- Go (module path `github.com/cwink/skillcheck`).
+- Go (module path `github.com/cwink/skillvet`).
 - mise-managed toolchain and binary tools.
 - CLI interface adheres to clig.dev.
 - TDD: tests validate requirements/acceptance criteria and are the intent.

@@ -1,4 +1,4 @@
-// Package cli implements the skillcheck command-line interface.
+// Package cli implements the skillvet command-line interface.
 package cli
 
 import (
@@ -13,13 +13,13 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/cwink/skillcheck/internal/skill"
+	"github.com/cwink/skillvet/internal/skill"
 )
 
 // Version is the CLI version reported by --version.
 const Version = "0.1.0"
 
-const docsURL = "https://github.com/cwink/skillcheck"
+const docsURL = "https://github.com/cwink/skillvet"
 
 // Options provides injectable process dependencies for Run.
 type Options struct {
@@ -76,50 +76,50 @@ func Run(args []string, opts Options) int {
 	if errors.Is(err, errMissingPaths) {
 		_, _ = fmt.Fprintln(opts.Stderr, "error: at least one skill directory path is required")
 		_, _ = fmt.Fprintln(opts.Stderr, "Usage:")
-		_, _ = fmt.Fprintln(opts.Stderr, "  skillcheck validate <path>...")
-		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck validate --help' for more information.")
+		_, _ = fmt.Fprintln(opts.Stderr, "  skillvet validate <path>...")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillvet validate --help' for more information.")
 		return 2
 	}
 	if errors.Is(err, errMissingLintPaths) {
 		_, _ = fmt.Fprintln(opts.Stderr, "error: at least one skill directory path is required")
 		_, _ = fmt.Fprintln(opts.Stderr, "Usage:")
-		_, _ = fmt.Fprintln(opts.Stderr, "  skillcheck lint <path>...")
-		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck lint --help' for more information.")
+		_, _ = fmt.Fprintln(opts.Stderr, "  skillvet lint <path>...")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillvet lint --help' for more information.")
 		return 2
 	}
 	if errors.Is(err, errMissingAuditPaths) {
 		_, _ = fmt.Fprintln(opts.Stderr, "error: at least one skill directory path is required")
 		_, _ = fmt.Fprintln(opts.Stderr, "Usage:")
-		_, _ = fmt.Fprintln(opts.Stderr, "  skillcheck audit <path>...")
-		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck audit --help' for more information.")
+		_, _ = fmt.Fprintln(opts.Stderr, "  skillvet audit <path>...")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillvet audit --help' for more information.")
 		return 2
 	}
 	if errors.Is(err, errReviewArgs) {
 		_, _ = fmt.Fprintln(opts.Stderr, "error: review requires exactly one skill directory path")
 		_, _ = fmt.Fprintln(opts.Stderr, "Usage:")
-		_, _ = fmt.Fprintln(opts.Stderr, "  skillcheck review <path>")
-		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck review --help' for more information.")
+		_, _ = fmt.Fprintln(opts.Stderr, "  skillvet review <path>")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillvet review --help' for more information.")
 		return 2
 	}
 	if errors.Is(err, errEvalArgs) {
 		_, _ = fmt.Fprintln(opts.Stderr, "error: eval requires exactly one skill directory path")
 		_, _ = fmt.Fprintln(opts.Stderr, "Usage:")
-		_, _ = fmt.Fprintln(opts.Stderr, "  skillcheck eval <path>")
-		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck eval --help' for more information.")
+		_, _ = fmt.Fprintln(opts.Stderr, "  skillvet eval <path>")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillvet eval --help' for more information.")
 		return 2
 	}
 	if errors.Is(err, errTriggerArgs) {
 		_, _ = fmt.Fprintln(opts.Stderr, "error: trigger requires exactly one skill directory path")
 		_, _ = fmt.Fprintln(opts.Stderr, "Usage:")
-		_, _ = fmt.Fprintln(opts.Stderr, "  skillcheck trigger <path>")
-		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck trigger --help' for more information.")
+		_, _ = fmt.Fprintln(opts.Stderr, "  skillvet trigger <path>")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillvet trigger --help' for more information.")
 		return 2
 	}
 	if errors.Is(err, errCompareArgs) {
 		_, _ = fmt.Fprintln(opts.Stderr, "error: compare requires exactly two skill directory paths")
 		_, _ = fmt.Fprintln(opts.Stderr, "Usage:")
-		_, _ = fmt.Fprintln(opts.Stderr, "  skillcheck compare <current> <baseline>")
-		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck compare --help' for more information.")
+		_, _ = fmt.Fprintln(opts.Stderr, "  skillvet compare <current> <baseline>")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillvet compare --help' for more information.")
 		return 2
 	}
 	_, _ = fmt.Fprintf(opts.Stderr, "error: %v\n", err)
@@ -128,7 +128,7 @@ func Run(args []string, opts Options) int {
 
 func newRoot(opts *Options) *cobra.Command {
 	root := &cobra.Command{
-		Use:   "skillcheck",
+		Use:   "skillvet",
 		Short: "Validate, lint, audit, review, evaluate, trigger-test, and compare Agent Skills directories against the agentskills.io specification",
 		Long: `Validate, lint, audit, review, evaluate, trigger-test, and compare Agent Skills directories against the agentskills.io specification.
 
@@ -140,14 +140,14 @@ skill activation from name and description. Compare blind-judges two skill versi
 Reports are written to stdout; usage errors to stderr.
 
 Documentation and issues: ` + docsURL,
-		Example: `  skillcheck validate ./my-skill
-  skillcheck validate --json ./skill-a ./skill-b
-  skillcheck lint --strict ./my-skill
-  skillcheck audit ./skills-a ./skills-b
-  skillcheck review --base-url http://localhost:11434/v1 --model llama3 ./my-skill
-  skillcheck eval --base-url http://localhost:11434/v1 --model llama3 ./my-skill
-  skillcheck trigger --base-url http://localhost:11434/v1 --model llama3 ./my-skill
-  skillcheck compare --base-url http://localhost:11434/v1 --model llama3 ./current-skill ./baseline-skill`,
+		Example: `  skillvet validate ./my-skill
+  skillvet validate --json ./skill-a ./skill-b
+  skillvet lint --strict ./my-skill
+  skillvet audit ./skills-a ./skills-b
+  skillvet review --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+  skillvet eval --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+  skillvet trigger --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+  skillvet compare --base-url http://localhost:11434/v1 --model llama3 ./current-skill ./baseline-skill`,
 		Version:                    Version,
 		SilenceErrors:              true,
 		SilenceUsage:               true,
@@ -170,7 +170,7 @@ Documentation and issues: ` + docsURL,
 			return &exitError{code: 2}
 		},
 	}
-	root.SetVersionTemplate("skillcheck {{.Version}}\n")
+	root.SetVersionTemplate("skillvet {{.Version}}\n")
 	root.CompletionOptions.DisableDefaultCmd = true
 	root.PersistentFlags().Bool("json", false, "Output machine-readable JSON")
 	root.PersistentFlags().BoolP("quiet", "q", false, "Suppress human-readable stdout output")
@@ -194,9 +194,9 @@ Exit codes:
   3  I/O error (path missing, not a directory, or SKILL.md unreadable)
 
 Documentation and issues: ` + docsURL,
-		Example: `  skillcheck validate ./my-skill
-  skillcheck validate --json ./skill-a ./skill-b
-  skillcheck validate -q ./my-skill`,
+		Example: `  skillvet validate ./my-skill
+  skillvet validate --json ./skill-a ./skill-b
+  skillvet validate -q ./my-skill`,
 		SilenceErrors: true,
 		SilenceUsage:  true,
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -230,9 +230,9 @@ Exit codes:
   3  input/I/O error (path missing, not a directory, SKILL.md missing or unparseable)
 
 Documentation and issues: ` + docsURL,
-		Example: `  skillcheck lint ./my-skill
-  skillcheck lint --strict ./skill-a ./skill-b
-  skillcheck lint --json ./my-skill`,
+		Example: `  skillvet lint ./my-skill
+  skillvet lint --strict ./skill-a ./skill-b
+  skillvet lint --json ./my-skill`,
 		SilenceErrors: true,
 		SilenceUsage:  true,
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -269,9 +269,9 @@ Exit codes:
   3  input/I/O error (path missing, not a directory, SKILL.md missing or unparseable)
 
 Documentation and issues: ` + docsURL,
-		Example: `  skillcheck audit ./skills-a ./skills-b
-  skillcheck audit --strict ./skills-a ./skills-b
-  skillcheck audit --json ./skills-a ./skills-b`,
+		Example: `  skillvet audit ./skills-a ./skills-b
+  skillvet audit --strict ./skills-a ./skills-b
+  skillvet audit --json ./skills-a ./skills-b`,
 		SilenceErrors: true,
 		SilenceUsage:  true,
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -306,10 +306,10 @@ an optional LLM judge when expected_output is present. Use --runs and
 the skill bundle.
 
 Environment fallbacks:
-  SKILLCHECK_LLM_BASE_URL       provider base URL
-  SKILLCHECK_LLM_MODEL          execution model name
-  SKILLCHECK_LLM_JUDGE_MODEL    judge model name (defaults to execution model)
-  SKILLCHECK_LLM_API_KEY        API key (prefer --api-key-file)
+  SKILLVET_LLM_BASE_URL       provider base URL
+  SKILLVET_LLM_MODEL          execution model name
+  SKILLVET_LLM_JUDGE_MODEL    judge model name (defaults to execution model)
+  SKILLVET_LLM_API_KEY        API key (prefer --api-key-file)
 
 Exit codes:
   0  all eval cases passed
@@ -318,10 +318,10 @@ Exit codes:
   3  input/provider/judge error (precedence over case failures)
 
 Documentation and issues: ` + docsURL,
-		Example: `  skillcheck eval --base-url http://localhost:11434/v1 --model llama3 ./my-skill
-  skillcheck eval --evals ./custom-evals.json --judge-model judge-model --base-url https://api.example.com/v1 --model exec-model ./my-skill
-  skillcheck eval --runs 3 --pass-threshold 0.67 --base-url http://localhost:11434/v1 --model llama3 ./my-skill
-  skillcheck eval --paired --json --base-url http://localhost:11434/v1 --model llama3 ./my-skill`,
+		Example: `  skillvet eval --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+  skillvet eval --evals ./custom-evals.json --judge-model judge-model --base-url https://api.example.com/v1 --model exec-model ./my-skill
+  skillvet eval --runs 3 --pass-threshold 0.67 --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+  skillvet eval --paired --json --base-url http://localhost:11434/v1 --model llama3 ./my-skill`,
 		SilenceErrors: true,
 		SilenceUsage:  true,
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -362,31 +362,31 @@ Documentation and issues: ` + docsURL,
 
 func runEval(pathArg string, opts *Options, jsonOut, quiet, noColor bool, evalsPath, baseURL, model, judgeModel, apiKeyFile string, timeout time.Duration, runs int, passThreshold float64, paired, allowVerifyScripts bool) error {
 	if baseURL == "" {
-		baseURL = opts.Getenv("SKILLCHECK_LLM_BASE_URL")
+		baseURL = opts.Getenv("SKILLVET_LLM_BASE_URL")
 	}
 	if model == "" {
-		model = opts.Getenv("SKILLCHECK_LLM_MODEL")
+		model = opts.Getenv("SKILLVET_LLM_MODEL")
 	}
 	if judgeModel == "" {
-		judgeModel = opts.Getenv("SKILLCHECK_LLM_JUDGE_MODEL")
+		judgeModel = opts.Getenv("SKILLVET_LLM_JUDGE_MODEL")
 	}
 	if timeout <= 0 {
 		_, _ = fmt.Fprintln(opts.Stderr, "error: --timeout must be greater than zero")
-		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck eval --help' for more information.")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillvet eval --help' for more information.")
 		return &exitError{code: 2}
 	}
 	if runs < 1 {
 		_, _ = fmt.Fprintln(opts.Stderr, "error: --runs must be at least 1")
-		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck eval --help' for more information.")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillvet eval --help' for more information.")
 		return &exitError{code: 2}
 	}
 	if !(passThreshold > 0 && passThreshold <= 1) {
 		_, _ = fmt.Fprintln(opts.Stderr, "error: --pass-threshold must be greater than 0 and at most 1")
-		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck eval --help' for more information.")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillvet eval --help' for more information.")
 		return &exitError{code: 2}
 	}
 
-	apiKey := opts.Getenv("SKILLCHECK_LLM_API_KEY")
+	apiKey := opts.Getenv("SKILLVET_LLM_API_KEY")
 	if apiKeyFile != "" {
 		data, err := os.ReadFile(apiKeyFile)
 		if err != nil {
@@ -401,12 +401,12 @@ func runEval(pathArg string, opts *Options, jsonOut, quiet, noColor bool, evalsP
 
 	if strings.TrimSpace(baseURL) == "" || strings.TrimSpace(model) == "" {
 		if strings.TrimSpace(baseURL) == "" {
-			_, _ = fmt.Fprintln(opts.Stderr, "error: eval requires a base URL (--base-url or SKILLCHECK_LLM_BASE_URL)")
+			_, _ = fmt.Fprintln(opts.Stderr, "error: eval requires a base URL (--base-url or SKILLVET_LLM_BASE_URL)")
 		}
 		if strings.TrimSpace(model) == "" {
-			_, _ = fmt.Fprintln(opts.Stderr, "error: eval requires a model (--model or SKILLCHECK_LLM_MODEL)")
+			_, _ = fmt.Fprintln(opts.Stderr, "error: eval requires a model (--model or SKILLVET_LLM_MODEL)")
 		}
-		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck eval --help' for more information.")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillvet eval --help' for more information.")
 		return &exitError{code: 2}
 	}
 	if strings.TrimSpace(judgeModel) == "" {
@@ -474,9 +474,9 @@ true, passes when trigger rate >= threshold) or negative (should_trigger false, 
 when trigger rate < threshold).
 
 Environment fallbacks:
-  SKILLCHECK_LLM_BASE_URL   provider base URL
-  SKILLCHECK_LLM_MODEL      model name
-  SKILLCHECK_LLM_API_KEY    API key (prefer --api-key-file)
+  SKILLVET_LLM_BASE_URL   provider base URL
+  SKILLVET_LLM_MODEL      model name
+  SKILLVET_LLM_API_KEY    API key (prefer --api-key-file)
 
 Exit codes:
   0  all trigger cases passed
@@ -485,9 +485,9 @@ Exit codes:
   3  input/provider/schema error (precedence over case failures)
 
 Documentation and issues: ` + docsURL,
-		Example: `  skillcheck trigger --base-url http://localhost:11434/v1 --model llama3 ./my-skill
-  skillcheck trigger --runs 3 --pass-threshold 0.5 --json --base-url http://localhost:11434/v1 --model llama3 ./my-skill
-  skillcheck trigger --evals ./custom-triggers.json --base-url https://api.example.com/v1 --model model ./my-skill`,
+		Example: `  skillvet trigger --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+  skillvet trigger --runs 3 --pass-threshold 0.5 --json --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+  skillvet trigger --evals ./custom-triggers.json --base-url https://api.example.com/v1 --model model ./my-skill`,
 		SilenceErrors: true,
 		SilenceUsage:  true,
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -522,27 +522,27 @@ Documentation and issues: ` + docsURL,
 
 func runTrigger(pathArg string, opts *Options, jsonOut, quiet, noColor bool, evalsPath, baseURL, model, apiKeyFile string, timeout time.Duration, runs int, passThreshold float64) error {
 	if baseURL == "" {
-		baseURL = opts.Getenv("SKILLCHECK_LLM_BASE_URL")
+		baseURL = opts.Getenv("SKILLVET_LLM_BASE_URL")
 	}
 	if model == "" {
-		model = opts.Getenv("SKILLCHECK_LLM_MODEL")
+		model = opts.Getenv("SKILLVET_LLM_MODEL")
 	}
 	if timeout <= 0 {
 		_, _ = fmt.Fprintln(opts.Stderr, "error: --timeout must be greater than zero")
-		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck trigger --help' for more information.")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillvet trigger --help' for more information.")
 		return &exitError{code: 2}
 	}
 	if runs < 1 {
 		_, _ = fmt.Fprintln(opts.Stderr, "error: --runs must be at least 1")
-		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck trigger --help' for more information.")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillvet trigger --help' for more information.")
 		return &exitError{code: 2}
 	}
 	if !(passThreshold > 0 && passThreshold <= 1) {
 		_, _ = fmt.Fprintln(opts.Stderr, "error: --pass-threshold must be greater than 0 and at most 1")
-		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck trigger --help' for more information.")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillvet trigger --help' for more information.")
 		return &exitError{code: 2}
 	}
-	apiKey := opts.Getenv("SKILLCHECK_LLM_API_KEY")
+	apiKey := opts.Getenv("SKILLVET_LLM_API_KEY")
 	if apiKeyFile != "" {
 		data, err := os.ReadFile(apiKeyFile)
 		if err != nil {
@@ -556,12 +556,12 @@ func runTrigger(pathArg string, opts *Options, jsonOut, quiet, noColor bool, eva
 	}
 	if strings.TrimSpace(baseURL) == "" || strings.TrimSpace(model) == "" {
 		if strings.TrimSpace(baseURL) == "" {
-			_, _ = fmt.Fprintln(opts.Stderr, "error: trigger requires a base URL (--base-url or SKILLCHECK_LLM_BASE_URL)")
+			_, _ = fmt.Fprintln(opts.Stderr, "error: trigger requires a base URL (--base-url or SKILLVET_LLM_BASE_URL)")
 		}
 		if strings.TrimSpace(model) == "" {
-			_, _ = fmt.Fprintln(opts.Stderr, "error: trigger requires a model (--model or SKILLCHECK_LLM_MODEL)")
+			_, _ = fmt.Fprintln(opts.Stderr, "error: trigger requires a model (--model or SKILLVET_LLM_MODEL)")
 		}
-		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck trigger --help' for more information.")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillvet trigger --help' for more information.")
 		return &exitError{code: 2}
 	}
 
@@ -617,10 +617,10 @@ A/B judge selects a winner without seeing version identity; results are mapped b
 to current/baseline/tie.
 
 Environment fallbacks:
-  SKILLCHECK_LLM_BASE_URL       provider base URL
-  SKILLCHECK_LLM_MODEL          execution model name
-  SKILLCHECK_LLM_JUDGE_MODEL    judge model name (defaults to execution model)
-  SKILLCHECK_LLM_API_KEY        API key (prefer --api-key-file)
+  SKILLVET_LLM_BASE_URL       provider base URL
+  SKILLVET_LLM_MODEL          execution model name
+  SKILLVET_LLM_JUDGE_MODEL    judge model name (defaults to execution model)
+  SKILLVET_LLM_API_KEY        API key (prefer --api-key-file)
 
 Exit codes:
   0  comparison ran without case errors
@@ -628,8 +628,8 @@ Exit codes:
   3  input/provider/judge error
 
 Documentation and issues: ` + docsURL,
-		Example: `  skillcheck compare --base-url http://localhost:11434/v1 --model llama3 ./current-skill ./baseline-skill
-  skillcheck compare --evals ./custom-evals.json --judge-model judge-model --json --base-url https://api.example.com/v1 --model exec-model ./current-skill ./baseline-skill`,
+		Example: `  skillvet compare --base-url http://localhost:11434/v1 --model llama3 ./current-skill ./baseline-skill
+  skillvet compare --evals ./custom-evals.json --judge-model judge-model --json --base-url https://api.example.com/v1 --model exec-model ./current-skill ./baseline-skill`,
 		SilenceErrors: true,
 		SilenceUsage:  true,
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -662,20 +662,20 @@ Documentation and issues: ` + docsURL,
 
 func runCompare(currentPath, baselinePath string, opts *Options, jsonOut, quiet, noColor bool, evalsPath, baseURL, model, judgeModel, apiKeyFile string, timeout time.Duration) error {
 	if baseURL == "" {
-		baseURL = opts.Getenv("SKILLCHECK_LLM_BASE_URL")
+		baseURL = opts.Getenv("SKILLVET_LLM_BASE_URL")
 	}
 	if model == "" {
-		model = opts.Getenv("SKILLCHECK_LLM_MODEL")
+		model = opts.Getenv("SKILLVET_LLM_MODEL")
 	}
 	if judgeModel == "" {
-		judgeModel = opts.Getenv("SKILLCHECK_LLM_JUDGE_MODEL")
+		judgeModel = opts.Getenv("SKILLVET_LLM_JUDGE_MODEL")
 	}
 	if timeout <= 0 {
 		_, _ = fmt.Fprintln(opts.Stderr, "error: --timeout must be greater than zero")
-		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck compare --help' for more information.")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillvet compare --help' for more information.")
 		return &exitError{code: 2}
 	}
-	apiKey := opts.Getenv("SKILLCHECK_LLM_API_KEY")
+	apiKey := opts.Getenv("SKILLVET_LLM_API_KEY")
 	if apiKeyFile != "" {
 		data, err := os.ReadFile(apiKeyFile)
 		if err != nil {
@@ -689,12 +689,12 @@ func runCompare(currentPath, baselinePath string, opts *Options, jsonOut, quiet,
 	}
 	if strings.TrimSpace(baseURL) == "" || strings.TrimSpace(model) == "" {
 		if strings.TrimSpace(baseURL) == "" {
-			_, _ = fmt.Fprintln(opts.Stderr, "error: compare requires a base URL (--base-url or SKILLCHECK_LLM_BASE_URL)")
+			_, _ = fmt.Fprintln(opts.Stderr, "error: compare requires a base URL (--base-url or SKILLVET_LLM_BASE_URL)")
 		}
 		if strings.TrimSpace(model) == "" {
-			_, _ = fmt.Fprintln(opts.Stderr, "error: compare requires a model (--model or SKILLCHECK_LLM_MODEL)")
+			_, _ = fmt.Fprintln(opts.Stderr, "error: compare requires a model (--model or SKILLVET_LLM_MODEL)")
 		}
-		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck compare --help' for more information.")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillvet compare --help' for more information.")
 		return &exitError{code: 2}
 	}
 	if strings.TrimSpace(judgeModel) == "" {
@@ -738,9 +738,9 @@ Review calls an OpenAI-compatible chat completions endpoint and validates the
 returned findings. No network call is made unless a base URL and model are configured.
 
 Environment fallbacks:
-  SKILLCHECK_LLM_BASE_URL   provider base URL
-  SKILLCHECK_LLM_MODEL      model name
-  SKILLCHECK_LLM_API_KEY    API key (prefer --api-key-file)
+  SKILLVET_LLM_BASE_URL   provider base URL
+  SKILLVET_LLM_MODEL      model name
+  SKILLVET_LLM_API_KEY    API key (prefer --api-key-file)
 
 Exit codes:
   0  review ran successfully (findings allowed)
@@ -749,9 +749,9 @@ Exit codes:
   3  input/provider error (precedence over --strict)
 
 Documentation and issues: ` + docsURL,
-		Example: `  skillcheck review --base-url http://localhost:11434/v1 --model llama3 ./my-skill
-  skillcheck review --strict --base-url https://api.example.com/v1 --model review-model ./my-skill
-  skillcheck review --json --base-url http://localhost:11434/v1 --model llama3 ./my-skill`,
+		Example: `  skillvet review --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+  skillvet review --strict --base-url https://api.example.com/v1 --model review-model ./my-skill
+  skillvet review --json --base-url http://localhost:11434/v1 --model llama3 ./my-skill`,
 		SilenceErrors: true,
 		SilenceUsage:  true,
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -784,18 +784,18 @@ Documentation and issues: ` + docsURL,
 
 func runReview(pathArg string, opts *Options, jsonOut, quiet, noColor, strict, noCache bool, baseURL, model, apiKeyFile string, timeout time.Duration) error {
 	if baseURL == "" {
-		baseURL = opts.Getenv("SKILLCHECK_LLM_BASE_URL")
+		baseURL = opts.Getenv("SKILLVET_LLM_BASE_URL")
 	}
 	if model == "" {
-		model = opts.Getenv("SKILLCHECK_LLM_MODEL")
+		model = opts.Getenv("SKILLVET_LLM_MODEL")
 	}
 	if timeout <= 0 {
 		_, _ = fmt.Fprintln(opts.Stderr, "error: --timeout must be greater than zero")
-		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck review --help' for more information.")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillvet review --help' for more information.")
 		return &exitError{code: 2}
 	}
 
-	apiKey := opts.Getenv("SKILLCHECK_LLM_API_KEY")
+	apiKey := opts.Getenv("SKILLVET_LLM_API_KEY")
 	if apiKeyFile != "" {
 		data, err := os.ReadFile(apiKeyFile)
 		if err != nil {
@@ -807,12 +807,12 @@ func runReview(pathArg string, opts *Options, jsonOut, quiet, noColor, strict, n
 
 	if strings.TrimSpace(baseURL) == "" || strings.TrimSpace(model) == "" {
 		if strings.TrimSpace(baseURL) == "" {
-			_, _ = fmt.Fprintln(opts.Stderr, "error: review requires a base URL (--base-url or SKILLCHECK_LLM_BASE_URL)")
+			_, _ = fmt.Fprintln(opts.Stderr, "error: review requires a base URL (--base-url or SKILLVET_LLM_BASE_URL)")
 		}
 		if strings.TrimSpace(model) == "" {
-			_, _ = fmt.Fprintln(opts.Stderr, "error: review requires a model (--model or SKILLCHECK_LLM_MODEL)")
+			_, _ = fmt.Fprintln(opts.Stderr, "error: review requires a model (--model or SKILLVET_LLM_MODEL)")
 		}
-		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck review --help' for more information.")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillvet review --help' for more information.")
 		return &exitError{code: 2}
 	}
 
@@ -849,10 +849,10 @@ func runReview(pathArg string, opts *Options, jsonOut, quiet, noColor, strict, n
 
 func reviewCacheDir(opts *Options) string {
 	if xdg := opts.Getenv("XDG_CACHE_HOME"); xdg != "" {
-		return filepath.Join(xdg, "skillcheck", "review")
+		return filepath.Join(xdg, "skillvet", "review")
 	}
 	if home := opts.Getenv("HOME"); home != "" {
-		return filepath.Join(home, ".cache", "skillcheck", "review")
+		return filepath.Join(home, ".cache", "skillvet", "review")
 	}
 	return ""
 }
@@ -1929,25 +1929,25 @@ func writeHuman(w io.Writer, results []skill.Result, color bool) {
 }
 
 func printConciseHelp(w io.Writer) {
-	_, _ = fmt.Fprint(w, `skillcheck validates, lints, audits, reviews, evaluates, trigger-tests, and compares Agent Skills directories against the agentskills.io specification.
+	_, _ = fmt.Fprint(w, `skillvet validates, lints, audits, reviews, evaluates, trigger-tests, and compares Agent Skills directories against the agentskills.io specification.
 
 Usage:
-  skillcheck validate <path>...
-  skillcheck lint <path>...
-  skillcheck audit <path>...
-  skillcheck review <path>
-  skillcheck eval <path>
-  skillcheck trigger <path>
-  skillcheck compare <current> <baseline>
+  skillvet validate <path>...
+  skillvet lint <path>...
+  skillvet audit <path>...
+  skillvet review <path>
+  skillvet eval <path>
+  skillvet trigger <path>
+  skillvet compare <current> <baseline>
 
 Examples:
-  skillcheck validate ./my-skill
-  skillcheck lint --strict ./my-skill
-  skillcheck audit ./skill-a ./skill-b
-  skillcheck review --base-url http://localhost:11434/v1 --model llama3 ./my-skill
-  skillcheck eval --base-url http://localhost:11434/v1 --model llama3 ./my-skill
-  skillcheck trigger --base-url http://localhost:11434/v1 --model llama3 ./my-skill
-  skillcheck compare --base-url http://localhost:11434/v1 --model llama3 ./current-skill ./baseline-skill
+  skillvet validate ./my-skill
+  skillvet lint --strict ./my-skill
+  skillvet audit ./skill-a ./skill-b
+  skillvet review --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+  skillvet eval --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+  skillvet trigger --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+  skillvet compare --base-url http://localhost:11434/v1 --model llama3 ./current-skill ./baseline-skill
 
 Flags:
   --json        Output machine-readable JSON
@@ -1957,6 +1957,6 @@ Flags:
   -h, --help    Show help
   --version     Show version
 
-Run 'skillcheck --help' for more information.
+Run 'skillvet --help' for more information.
 `)
 }

@@ -33,7 +33,7 @@
 |------|--------------|----------------|----------|
 | `mise.toml` | `[tools]`, `[tasks]` | Pin Go 1.27.4 and golangci-lint 2.16.0; define test/lint/build tasks | `mise ls` shows installed versions; user constraint |
 | `.golangci.yml` | linter config | Keep lint deterministic and enable vet/gofmt checks | R16 |
-| `go.mod`, `go.sum` | module `github.com/cwink/skillcheck` | Go module and code dependencies; add `github.com/yuin/goldmark` (CommonMark AST) and `golang.org/x/net/html` (HTML link/image attributes) | R16.2 |
+| `go.mod`, `go.sum` | module `github.com/cwink/skillvet` | Go module and code dependencies; add `github.com/yuin/goldmark` (CommonMark AST) and `golang.org/x/net/html` (HTML link/image attributes) | R16.2 |
 | `internal/skill/types.go` | `Finding`, `Result`, code constants | Public validation result model | R11, R14, R15 |
 | `internal/skill/parse.go` | `parseSkillMD` | Frontmatter delimiter extraction, CRLF normalization, YAML mapping parse, body extraction | R2 |
 | `internal/skill/validate.go` | `Validate(path string) Result` | Path checks, field rules, allowed-tools token shape, body line/token warnings | R1–R10 |
@@ -55,7 +55,7 @@
 | `internal/skill/compare_test.go` | requirement tests `TestM*_*` | Fail-to-pass acceptance tests for compare prerequisites/execution/blind judge/output | AC59 |
 | `internal/cli/run.go` | `Run(args []string, opts Options) int` | Command dispatch, help/version, flags, human/JSON output, color/quiet, exit-code aggregation; eval verify opt-in; new `trigger` and `compare` commands with dedicated renderers | R11–R15, E7–E11, T4, M5, AC53–AC59 |
 | `internal/cli/run_test.go` | requirement tests `TestR11_*`…`TestR15_*`, `TestL*_*`, `TestC*_*`, `TestV*_*`, `TestE*_*`, `TestT*_*`, `TestM*_*` | Fail-to-pass acceptance tests for CLI behavior, eval verify flag, trigger/compare commands and outputs | AC12–AC18, AC29, AC35, AC41, AC48–AC59 |
-| `cmd/skillcheck/main.go` | `main` | Wire `os.Args`, stdout/stderr, env, TTY detection into `cli.Run` | R13, R14 |
+| `cmd/skillvet/main.go` | `main` | Wire `os.Args`, stdout/stderr, env, TTY detection into `cli.Run` | R13, R14 |
 | `README.md` | docs | Usage, exit codes, output contracts, rule/warning codes, non-goals | R17 |
 
 ## Existing tests relevant to the change

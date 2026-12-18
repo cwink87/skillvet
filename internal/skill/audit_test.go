@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cwink/skillcheck/internal/skill"
+	"github.com/cwink/skillvet/internal/skill"
 )
 
 func makeAuditSkill(t *testing.T, root, dirName, description, extraFrontmatter string) string {
