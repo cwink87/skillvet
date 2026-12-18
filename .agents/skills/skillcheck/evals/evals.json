@@ -1,0 +1,37 @@
+{
+  "cases": [
+    {
+      "id": "validate-exit-codes",
+      "prompt": "Using the skill instructions, list the exit codes for skillcheck validate and explain which code wins when both I/O and validation failures occur. Keep it short.",
+      "assertions": [
+        {"type": "contains", "value": "0"},
+        {"type": "contains", "value": "1"},
+        {"type": "contains", "value": "2"},
+        {"type": "contains", "value": "3"},
+        {"type": "regex", "value": "(?i)i/o"},
+        {"type": "regex", "value": "(?i)precedence"}
+      ]
+    },
+    {
+      "id": "review-provider-config",
+      "prompt": "How do you configure skillcheck review to use an OpenAI-compatible endpoint and an API key file? What should the API key file contain, and what environment variable is the fallback? Answer concisely.",
+      "expected_output": "Run skillcheck review <path> with --base-url and --model, and pass --api-key-file pointing to a plain text file containing only the trimmed API key, with no Bearer prefix. If no key file is used, set SKILLCHECK_LLM_API_KEY. Flags override environment variables.",
+      "assertions": [
+        {"type": "contains", "value": "--base-url"},
+        {"type": "contains", "value": "--model"},
+        {"type": "contains", "value": "--api-key-file"},
+        {"type": "contains", "value": "SKILLCHECK_LLM_API_KEY"}
+      ]
+    },
+    {
+      "id": "eval-manifest-and-cache",
+      "prompt": "Where does skillcheck eval read cases by default, how are input_files paths resolved, and does eval cache responses? Answer concisely.",
+      "assertions": [
+        {"type": "contains", "value": "evals/evals.json"},
+        {"type": "contains", "value": "--evals"},
+        {"type": "contains", "value": "manifest"},
+        {"type": "regex", "value": "(?i)never caches|does not cache|no cache"}
+      ]
+    }
+  ]
+}
