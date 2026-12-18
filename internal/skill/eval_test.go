@@ -84,6 +84,21 @@ func evalJudgeContent(passed bool, reason, evidence string) string {
 	return string(data)
 }
 
+func chatEnvelopeUsage(content string, promptTokens, completionTokens, totalTokens int) string {
+	payload := map[string]any{
+		"choices": []map[string]any{
+			{"message": map[string]any{"content": content}},
+		},
+		"usage": map[string]any{
+			"prompt_tokens":     promptTokens,
+			"completion_tokens": completionTokens,
+			"total_tokens":      totalTokens,
+		},
+	}
+	data, _ := json.Marshal(payload)
+	return string(data)
+}
+
 func evalValidSkill(t *testing.T) string {
 	t.Helper()
 	return makeSkill(t, "my-skill", "---\nname: my-skill\ndescription: \"Extract PDFs. Use when handling PDFs.\"\n---\n# My Skill\nBody\n")
@@ -1091,5 +1106,133 @@ func TestE6_Eval_ExitCodesAndResults(t *testing.T) {
 			t.Fatalf("expected pre-case error with no cases, got %+v", res)
 		}
 		assertEvalNoCalls(t, server)
+	})
+}
+
+func TestE4_Eval_UsageCapture(t *testing.T) {
+	manifest := evalManifestJSON(map[string]any{
+		"id":              "usage",
+		"prompt":          "p",
+		"expected_output": "expected",
+		"assertions": []map[string]any{
+			{"type": "contains", "value": "actual"},
+		},
+	})
+
+	t.Run("execution and judge usage summed per case", func(t *testing.T) {
+		dir := evalValidSkill(t)
+		writeEvalManifest(t, dir, manifest)
+		server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+			if call == 1 {
+				return http.StatusOK, chatEnvelopeUsage("actual", 10, 5, 15)
+			}
+			return http.StatusOK, chatEnvelopeUsage(evalJudgeContent(true, "ok", "e"), 20, 3, 23)
+		})
+		res := skill.Eval(dir, evalOpts(server.URL))
+		if res.Error != "" || len(res.Cases) != 1 || !res.Cases[0].Passed {
+			t.Fatalf("unexpected result: %+v", res)
+		}
+		usage := res.Cases[0].Usage
+		if usage.PromptTokens != 30 || usage.CompletionTokens != 8 || usage.TotalTokens != 38 {
+			t.Fatalf("unexpected summed usage: %+v", usage)
+		}
+	})
+
+	t.Run("missing usage defaults to zeros", func(t *testing.T) {
+		dir := evalValidSkill(t)
+		writeEvalManifest(t, dir, evalManifestJSON(map[string]any{
+			"id":     "no-usage",
+			"prompt": "p",
+			"assertions": []map[string]any{
+				{"type": "contains", "value": "ok"},
+			},
+		}))
+		server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+			return http.StatusOK, chatEnvelope("ok")
+		})
+		res := skill.Eval(dir, evalOpts(server.URL))
+		if res.Error != "" || len(res.Cases) != 1 || !res.Cases[0].Passed {
+			t.Fatalf("unexpected result: %+v", res)
+		}
+		if res.Cases[0].Usage != (skill.EvalUsage{}) {
+			t.Fatalf("expected zero usage, got %+v", res.Cases[0].Usage)
+		}
+	})
+
+	t.Run("non-numeric usage defaults to zeros without failing", func(t *testing.T) {
+		dir := evalValidSkill(t)
+		writeEvalManifest(t, dir, evalManifestJSON(map[string]any{
+			"id":     "bad-usage",
+			"prompt": "p",
+			"assertions": []map[string]any{
+				{"type": "contains", "value": "ok"},
+			},
+		}))
+		server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+			return http.StatusOK, `{"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":"bad","completion_tokens":1,"total_tokens":1}}`
+		})
+		res := skill.Eval(dir, evalOpts(server.URL))
+		if res.Error != "" || len(res.Cases) != 1 || !res.Cases[0].Passed || res.Cases[0].Error != "" {
+			t.Fatalf("non-numeric usage must not fail eval: %+v", res)
+		}
+		if res.Cases[0].Usage != (skill.EvalUsage{}) {
+			t.Fatalf("expected zero usage, got %+v", res.Cases[0].Usage)
+		}
+	})
+
+	t.Run("judge error preserves execution usage", func(t *testing.T) {
+		dir := evalValidSkill(t)
+		writeEvalManifest(t, dir, manifest)
+		server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+			if call == 1 {
+				return http.StatusOK, chatEnvelopeUsage("actual", 7, 2, 9)
+			}
+			return http.StatusInternalServerError, "oops"
+		})
+		res := skill.Eval(dir, evalOpts(server.URL))
+		if res.Error != "" || len(res.Cases) != 1 || res.Cases[0].Error == "" {
+			t.Fatalf("expected judge case error: %+v", res)
+		}
+		if res.Cases[0].Usage.PromptTokens != 7 || res.Cases[0].Usage.CompletionTokens != 2 || res.Cases[0].Usage.TotalTokens != 9 {
+			t.Fatalf("expected preserved execution usage, got %+v", res.Cases[0].Usage)
+		}
+	})
+}
+
+func TestE6_Eval_Metrics(t *testing.T) {
+	t.Run("success and error cases include duration and usage", func(t *testing.T) {
+		dir := evalValidSkill(t)
+		writeEvalManifest(t, dir, evalManifestJSON(
+			map[string]any{
+				"id":     "pass",
+				"prompt": "p1",
+				"assertions": []map[string]any{
+					{"type": "contains", "value": "ok"},
+				},
+			},
+			map[string]any{
+				"id":     "error",
+				"prompt": "p2",
+				"assertions": []map[string]any{
+					{"type": "contains", "value": "ok"},
+				},
+			},
+		))
+		server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+			if call == 1 {
+				return http.StatusOK, chatEnvelopeUsage("ok", 4, 2, 6)
+			}
+			return http.StatusInternalServerError, "oops"
+		})
+		res := skill.Eval(dir, evalOpts(server.URL))
+		if res.Error != "" || len(res.Cases) != 2 {
+			t.Fatalf("unexpected result: %+v", res)
+		}
+		if res.Cases[0].DurationMS < 0 || res.Cases[1].DurationMS < 0 {
+			t.Fatalf("duration_ms must be non-negative: %+v", res.Cases)
+		}
+		if res.Cases[0].Usage.TotalTokens != 6 || res.Cases[1].Usage != (skill.EvalUsage{}) {
+			t.Fatalf("unexpected usage metrics: %+v", res.Cases)
+		}
 	})
 }

@@ -16,18 +16,18 @@ Goal: implement all three phases while keeping `validate` deterministic and spec
 
 ### Phase 1 — low risk, high value
 
-- [ ] **Lint heuristics** (advisory, low confidence):
+- [x] **Lint heuristics** (advisory, low confidence):
   - `body-missing-grounding` — body lacks guidance on reading/identifying inputs, files, paths, schemas, or definitions.
   - `body-missing-verification` — body lacks a validation/check/verify/test/confirm step.
   - `body-missing-recovery` — body lacks failure/fallback/recovery guidance.
   - `reference-missing-load-guidance` — references exist but `SKILL.md` does not say when/why to load them.
-- [ ] **Review prompt v2 rubrics** (bump prompt version to invalidate cache cleanly; keep license excluded):
+- [x] **Review prompt v2 rubrics** (bump prompt version to invalidate cache cleanly; keep license excluded):
   - `grounding-verification` — guidance for identifying inputs and verifying outputs.
   - `scope-coherence` — skill is one coherent unit, not too narrow or broad.
   - `trigger-precision` — description states what/when, is pushy enough, and excludes near-misses.
   - `recovery-gotchas` — failure paths, edge cases, and environment-specific gotchas.
   - `reference-load-guidance` — references are focused and have clear load triggers.
-- [ ] **Eval metrics**: capture provider token usage (`prompt_tokens`, `completion_tokens`, `total_tokens`) and per-case duration; add to JSON output without breaking existing fields.
+- [x] **Eval metrics**: capture provider token usage (`prompt_tokens`, `completion_tokens`, `total_tokens`) and per-case duration; add to JSON output without breaking existing fields.
 
 ### Phase 2 — evaluation depth
 

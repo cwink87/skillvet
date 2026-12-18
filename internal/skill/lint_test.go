@@ -98,7 +98,7 @@ func TestL1_Lint_Prerequisites(t *testing.T) {
 
 	t.Run("field validation errors do not block lint", func(t *testing.T) {
 		content := "---\nname: wrong-name\ndescription: \"Extract PDF text and fill forms. Use when handling PDFs.\"\n---\n" +
-			"# Steps\n1. Run the script.\n```sh\necho ok\n```\nHandle errors gracefully.\n"
+			"# Steps\n1. Read the input file and verify the output.\n```sh\necho ok\n```\nHandle errors gracefully.\n"
 		dir := makeSkill(t, "my-skill", content)
 		res := skill.Lint(dir)
 		if res.InputError != "" {
@@ -177,11 +177,15 @@ func TestL2_Lint_Ordering(t *testing.T) {
 		"body-missing-steps",
 		"body-missing-examples",
 		"body-missing-edge-cases",
+		"body-missing-grounding",
+		"body-missing-verification",
+		"body-missing-recovery",
 		"script-not-executable",
 		"script-missing-shebang",
 		"script-shell-missing-error-handling",
 		"script-missing-usage",
 		"reference-file-no-headings",
+		"reference-missing-load-guidance",
 	}
 	got := lintCodes(res.Findings)
 	if len(got) != len(want) {
@@ -317,7 +321,7 @@ func TestL4_Body_Empty(t *testing.T) {
 			if f.Confidence != "high" || f.Evidence != "body is empty" {
 				t.Fatalf("unexpected body-empty finding: %+v", f)
 			}
-			for _, code := range []string{"body-missing-headings", "body-missing-steps", "body-missing-examples", "body-missing-edge-cases"} {
+			for _, code := range []string{"body-missing-headings", "body-missing-steps", "body-missing-examples", "body-missing-edge-cases", "body-missing-grounding", "body-missing-verification", "body-missing-recovery"} {
 				requireNoLintCode(t, res.Findings, code)
 			}
 		})
@@ -423,6 +427,108 @@ func TestL4_Body_MissingEdgeCases(t *testing.T) {
 	}
 }
 
+func TestL4_Body_MissingGrounding(t *testing.T) {
+	desc := "Extract PDF text and fill forms. Use when handling PDFs."
+	t.Run("missing grounding warns", func(t *testing.T) {
+		body := "# Steps\n1. Run the tool.\n```sh\necho ok\n```\nHandle errors and verify the output.\n"
+		dir := makeLintSkill(t, lintSkillMD(desc, body))
+		res := skill.Lint(dir)
+		f := requireLintCode(t, res.Findings, "body-missing-grounding")
+		if f.Confidence != "low" || f.Evidence != "body: no grounding guidance" {
+			t.Fatalf("unexpected finding: %+v", f)
+		}
+	})
+	for name, text := range map[string]string{
+		"read":       "Read the source document.",
+		"file":       "Inspect each file.",
+		"path":       "Resolve the path first.",
+		"input":      "Parse the input values.",
+		"schema":     "Load the schema.",
+		"definition": "Check the definitions.",
+		"repository": "Inspect the repository layout.",
+		"directory":  "List the directory.",
+		"config":     "Read the configuration.",
+		"data":       "Gather the data.",
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := "# Steps\n1. Run the tool.\n```sh\necho ok\n```\n" + text + "\nHandle errors and verify the output.\n"
+			dir := makeLintSkill(t, lintSkillMD(desc, body))
+			res := skill.Lint(dir)
+			requireNoLintCode(t, res.Findings, "body-missing-grounding")
+		})
+	}
+	t.Run("metadata does not satisfy data stem", func(t *testing.T) {
+		body := "# Steps\n1. Run the tool.\n```sh\necho ok\n```\nCheck metadata values and verify the output. Handle errors.\n"
+		dir := makeLintSkill(t, lintSkillMD(desc, body))
+		res := skill.Lint(dir)
+		requireLintCode(t, res.Findings, "body-missing-grounding")
+	})
+}
+
+func TestL4_Body_MissingVerification(t *testing.T) {
+	desc := "Extract PDF text and fill forms. Use when handling PDFs."
+	t.Run("missing verification warns", func(t *testing.T) {
+		body := "# Steps\n1. Read the input file.\n```sh\necho ok\n```\nHandle errors.\n"
+		dir := makeLintSkill(t, lintSkillMD(desc, body))
+		res := skill.Lint(dir)
+		f := requireLintCode(t, res.Findings, "body-missing-verification")
+		if f.Confidence != "low" || f.Evidence != "body: no verification guidance" {
+			t.Fatalf("unexpected finding: %+v", f)
+		}
+	})
+	for name, text := range map[string]string{
+		"verify":   "Verify the output.",
+		"validate": "Validate the result.",
+		"check":    "Check the result.",
+		"test":     "Test the result.",
+		"confirm":  "Confirm the result.",
+		"assert":   "Assert the result.",
+		"lint":     "Lint the result.",
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := "# Steps\n1. Read the input file.\n```sh\necho ok\n```\nHandle errors. " + text + "\n"
+			dir := makeLintSkill(t, lintSkillMD(desc, body))
+			res := skill.Lint(dir)
+			requireNoLintCode(t, res.Findings, "body-missing-verification")
+		})
+	}
+	t.Run("latest does not satisfy test stem", func(t *testing.T) {
+		body := "# Steps\n1. Read the input file.\n```sh\necho ok\n```\nHandle errors. Use the latest version.\n"
+		dir := makeLintSkill(t, lintSkillMD(desc, body))
+		res := skill.Lint(dir)
+		requireLintCode(t, res.Findings, "body-missing-verification")
+	})
+}
+
+func TestL4_Body_MissingRecovery(t *testing.T) {
+	desc := "Extract PDF text and fill forms. Use when handling PDFs."
+	t.Run("missing recovery warns", func(t *testing.T) {
+		body := "# Steps\n1. Read the input file and verify the output.\n```sh\necho ok\n```\n"
+		dir := makeLintSkill(t, lintSkillMD(desc, body))
+		res := skill.Lint(dir)
+		f := requireLintCode(t, res.Findings, "body-missing-recovery")
+		if f.Confidence != "low" || f.Evidence != "body: no recovery guidance" {
+			t.Fatalf("unexpected finding: %+v", f)
+		}
+	})
+	for name, text := range map[string]string{
+		"error":        "Handle errors.",
+		"fail":         "Handle failure modes.",
+		"fallback":     "Use a fallback approach.",
+		"recover":      "Recover from bad input.",
+		"retry":        "Retry on timeout.",
+		"troubleshoot": "Troubleshoot common issues.",
+		"exception":    "Catch each exception.",
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := "# Steps\n1. Read the input file and verify the output.\n```sh\necho ok\n```\n" + text + "\n"
+			dir := makeLintSkill(t, lintSkillMD(desc, body))
+			res := skill.Lint(dir)
+			requireNoLintCode(t, res.Findings, "body-missing-recovery")
+		})
+	}
+}
+
 // --- L5: script hygiene heuristics ---
 
 func TestL5_Scripts_ExecutableBit(t *testing.T) {
@@ -430,7 +536,7 @@ func TestL5_Scripts_ExecutableBit(t *testing.T) {
 		t.Skip("executable bit check skipped on Windows")
 	}
 	desc := "Extract PDF text and fill forms. Use when handling PDFs."
-	body := "# Steps\n1. Run the script.\n```sh\necho ok\n```\nHandle errors.\n"
+	body := "# Steps\n1. Read the input file and verify the output.\n```sh\necho ok\n```\nHandle errors.\n"
 
 	t.Run("non-executable warns", func(t *testing.T) {
 		dir := makeLintSkill(t, lintSkillMD(desc, body))
@@ -451,7 +557,7 @@ func TestL5_Scripts_ExecutableBit(t *testing.T) {
 
 func TestL5_Scripts_Shebang(t *testing.T) {
 	desc := "Extract PDF text and fill forms. Use when handling PDFs."
-	body := "# Steps\n1. Run the script.\n```sh\necho ok\n```\nHandle errors.\n"
+	body := "# Steps\n1. Read the input file and verify the output.\n```sh\necho ok\n```\nHandle errors.\n"
 
 	t.Run("missing shebang warns", func(t *testing.T) {
 		dir := makeLintSkill(t, lintSkillMD(desc, body))
@@ -478,7 +584,7 @@ func TestL5_Scripts_Shebang(t *testing.T) {
 
 func TestL5_Scripts_ShellErrorHandling(t *testing.T) {
 	desc := "Extract PDF text and fill forms. Use when handling PDFs."
-	body := "# Steps\n1. Run the script.\n```sh\necho ok\n```\nHandle errors.\n"
+	body := "# Steps\n1. Read the input file and verify the output.\n```sh\necho ok\n```\nHandle errors.\n"
 
 	t.Run("shell without set -e warns", func(t *testing.T) {
 		dir := makeLintSkill(t, lintSkillMD(desc, body))
@@ -511,7 +617,7 @@ func TestL5_Scripts_ShellErrorHandling(t *testing.T) {
 
 func TestL5_Scripts_Usage(t *testing.T) {
 	desc := "Extract PDF text and fill forms. Use when handling PDFs."
-	body := "# Steps\n1. Run the script.\n```sh\necho ok\n```\nHandle errors.\n"
+	body := "# Steps\n1. Read the input file and verify the output.\n```sh\necho ok\n```\nHandle errors.\n"
 
 	t.Run("missing usage warns", func(t *testing.T) {
 		dir := makeLintSkill(t, lintSkillMD(desc, body))
@@ -557,7 +663,7 @@ func TestL5_Scripts_Usage(t *testing.T) {
 func TestL6_ReferenceFocus_NoHeadings(t *testing.T) {
 	desc := "Extract PDF text and fill forms. Use when handling PDFs."
 	t.Run("no headings warns", func(t *testing.T) {
-		dir := makeLintSkill(t, lintSkillMD(desc, "# Steps\n1. Run it.\n```sh\necho ok\n```\nHandle errors.\nSee [a](references/a.md).\n"))
+		dir := makeLintSkill(t, lintSkillMD(desc, "# Steps\n1. Read the input file and verify the output.\n```sh\necho ok\n```\nHandle errors.\nRead [a](references/a.md) when needed.\n"))
 		writeFile(t, filepath.Join(dir, "references", "a.md"), "plain text\n")
 		res := skill.Lint(dir)
 		f := requireLintCode(t, res.Findings, "reference-file-no-headings")
@@ -566,19 +672,19 @@ func TestL6_ReferenceFocus_NoHeadings(t *testing.T) {
 		}
 	})
 	t.Run("headings pass", func(t *testing.T) {
-		dir := makeLintSkill(t, lintSkillMD(desc, "# Steps\n1. Run it.\n```sh\necho ok\n```\nHandle errors.\nSee [a](references/a.md).\n"))
+		dir := makeLintSkill(t, lintSkillMD(desc, "# Steps\n1. Read the input file and verify the output.\n```sh\necho ok\n```\nHandle errors.\nRead [a](references/a.md) when needed.\n"))
 		writeFile(t, filepath.Join(dir, "references", "a.md"), "# Guide\nDetails.\n")
 		res := skill.Lint(dir)
 		requireNoLintCode(t, res.Findings, "reference-file-no-headings")
 	})
 	t.Run("empty referenced file skipped", func(t *testing.T) {
-		dir := makeLintSkill(t, lintSkillMD(desc, "# Steps\n1. Run it.\n```sh\necho ok\n```\nHandle errors.\nSee [a](references/a.md).\n"))
+		dir := makeLintSkill(t, lintSkillMD(desc, "# Steps\n1. Read the input file and verify the output.\n```sh\necho ok\n```\nHandle errors.\nRead [a](references/a.md) when needed.\n"))
 		writeFile(t, filepath.Join(dir, "references", "a.md"), "")
 		res := skill.Lint(dir)
 		requireNoLintCode(t, res.Findings, "reference-file-no-headings")
 	})
 	t.Run("nested and non-markdown", func(t *testing.T) {
-		dir := makeLintSkill(t, lintSkillMD(desc, "# Steps\n1. Run it.\n```sh\necho ok\n```\nHandle errors.\nSee [a](references/a.md).\n"))
+		dir := makeLintSkill(t, lintSkillMD(desc, "# Steps\n1. Read the input file and verify the output.\n```sh\necho ok\n```\nHandle errors.\nRead [a](references/a.md) when needed.\n"))
 		writeFile(t, filepath.Join(dir, "references", "a.md"), "# A\nSee [b](references/b.md).\n")
 		writeFile(t, filepath.Join(dir, "references", "b.md"), "plain text\n")
 		writeScript(t, dir, "scripts/run.sh", "#!/usr/bin/env bash\nset -e\n# usage\nplain text\n", 0o755)
@@ -595,7 +701,7 @@ func TestL6_ReferenceFocus_NoHeadings(t *testing.T) {
 
 func TestL6_ReferenceFocus_ManySections(t *testing.T) {
 	desc := "Extract PDF text and fill forms. Use when handling PDFs."
-	body := "# Steps\n1. Run it.\n```sh\necho ok\n```\nHandle errors.\nSee [a](references/a.md).\n"
+	body := "# Steps\n1. Read the input file and verify the output.\n```sh\necho ok\n```\nHandle errors.\nRead [a](references/a.md) when needed.\n"
 
 	t.Run("8 top-level sections pass", func(t *testing.T) {
 		dir := makeLintSkill(t, lintSkillMD(desc, body))
@@ -622,7 +728,7 @@ func TestL6_ReferenceFocus_ManySections(t *testing.T) {
 		requireNoLintCode(t, res.Findings, "reference-file-many-sections")
 	})
 	t.Run("diamond emits once", func(t *testing.T) {
-		dir := makeLintSkill(t, lintSkillMD(desc, "# Steps\n1. Run it.\n```sh\necho ok\n```\nHandle errors.\n[a](references/a.md) [b](references/b.md)\n"))
+		dir := makeLintSkill(t, lintSkillMD(desc, "# Steps\n1. Read the input file and verify the output.\n```sh\necho ok\n```\nHandle errors.\nRead [a](references/a.md) when needed. [b](references/b.md)\n"))
 		writeFile(t, filepath.Join(dir, "references", "a.md"), "# A\n[c](references/c.md)\n")
 		writeFile(t, filepath.Join(dir, "references", "b.md"), "# B\n[c](references/c.md)\n")
 		writeFile(t, filepath.Join(dir, "references", "c.md"), strings.Repeat("# Section\n", 9))
@@ -638,11 +744,61 @@ func TestL6_ReferenceFocus_ManySections(t *testing.T) {
 		}
 	})
 	t.Run("cycle safe", func(t *testing.T) {
-		dir := makeLintSkill(t, lintSkillMD(desc, "# Steps\n1. Run it.\n```sh\necho ok\n```\nHandle errors.\n[a](references/a.md)\n"))
+		dir := makeLintSkill(t, lintSkillMD(desc, "# Steps\n1. Read the input file and verify the output.\n```sh\necho ok\n```\nHandle errors.\nRead [a](references/a.md) when needed.\n"))
 		writeFile(t, filepath.Join(dir, "references", "a.md"), "# A\n[b](references/b.md)\n")
 		writeFile(t, filepath.Join(dir, "references", "b.md"), "# B\n[a](references/a.md)\n")
 		res := skill.Lint(dir)
 		requireNoLintCode(t, res.Findings, "reference-file-many-sections")
 		requireNoLintCode(t, res.Findings, "reference-file-no-headings")
 	})
+}
+
+func TestL6_ReferenceFocus_MissingLoadGuidance(t *testing.T) {
+	desc := "Extract PDF text and fill forms. Use when handling PDFs."
+
+	t.Run("no referenced markdown emits no finding", func(t *testing.T) {
+		body := "# Steps\n1. Read the input file and verify the output.\n```sh\necho ok\n```\nHandle errors.\n"
+		dir := makeLintSkill(t, lintSkillMD(desc, body))
+		res := skill.Lint(dir)
+		requireNoLintCode(t, res.Findings, "reference-missing-load-guidance")
+	})
+
+	t.Run("missing load guidance warns once", func(t *testing.T) {
+		body := "# Steps\n1. Inspect the input file and check the output.\n```sh\necho ok\n```\nHandle errors.\nSee [a](references/a.md) and [b](references/b.md).\n"
+		dir := makeLintSkill(t, lintSkillMD(desc, body))
+		writeFile(t, filepath.Join(dir, "references", "a.md"), "# A\nDetails.\n")
+		writeFile(t, filepath.Join(dir, "references", "b.md"), "# B\nDetails.\n")
+		res := skill.Lint(dir)
+		f := requireLintCode(t, res.Findings, "reference-missing-load-guidance")
+		if f.Confidence != "low" || f.Evidence != "body: no reference load guidance" {
+			t.Fatalf("unexpected finding: %+v", f)
+		}
+		count := 0
+		for _, finding := range res.Findings {
+			if finding.Code == "reference-missing-load-guidance" {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf("expected one load-guidance finding, got %d: %+v", count, res.Findings)
+		}
+	})
+
+	for name, text := range map[string]string{
+		"read":    "Read [a](references/a.md) before using it.",
+		"load":    "Load [a](references/a.md) when needed.",
+		"consult": "Consult [a](references/a.md) if needed.",
+		"when":    "See [a](references/a.md) when you need details.",
+		"if":      "See [a](references/a.md) if the check fails.",
+		"need":    "See [a](references/a.md) if you need it.",
+		"detail":  "See [a](references/a.md) for details.",
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := "# Steps\n1. Inspect the input file and check the output.\n```sh\necho ok\n```\nHandle errors.\n" + text + "\n"
+			dir := makeLintSkill(t, lintSkillMD(desc, body))
+			writeFile(t, filepath.Join(dir, "references", "a.md"), "# A\nDetails.\n")
+			res := skill.Lint(dir)
+			requireNoLintCode(t, res.Findings, "reference-missing-load-guidance")
+		})
+	}
 }

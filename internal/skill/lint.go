@@ -238,7 +238,59 @@ func lintBodyFindings(body string) []LintFinding {
 			Evidence:   "body: no edge-case guidance",
 		})
 	}
+
+	if !bodyHasTokenPrefix(body, "read", "file", "path", "input", "schema", "definition", "inspect", "parse", "source", "repositor", "repo", "director", "load", "open", "config", "document", "data") {
+		out = append(out, LintFinding{
+			Code:       "body-missing-grounding",
+			Message:    "SKILL.md body has no grounding guidance; explain how to identify or read inputs, files, schemas, or definitions",
+			Confidence: "low",
+			Evidence:   "body: no grounding guidance",
+		})
+	}
+	if !bodyHasTokenPrefix(body, "verif", "validat", "check", "test", "confirm", "assert", "lint") {
+		out = append(out, LintFinding{
+			Code:       "body-missing-verification",
+			Message:    "SKILL.md body has no verification guidance; include a validation or verification step",
+			Confidence: "low",
+			Evidence:   "body: no verification guidance",
+		})
+	}
+	if !bodyHasTokenPrefix(body, "error", "fail", "fallback", "recover", "retry", "troubleshoot", "exception") {
+		out = append(out, LintFinding{
+			Code:       "body-missing-recovery",
+			Message:    "SKILL.md body has no recovery guidance; describe failure handling, fallbacks, or recovery steps",
+			Confidence: "low",
+			Evidence:   "body: no recovery guidance",
+		})
+	}
 	return out
+}
+
+func bodyHasTokenPrefix(body string, prefixes ...string) bool {
+	lower := strings.ToLower(body)
+	isAlnum := func(b byte) bool {
+		return (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9')
+	}
+	start := -1
+	for i := 0; i <= len(lower); i++ {
+		alnum := i < len(lower) && isAlnum(lower[i])
+		if alnum {
+			if start < 0 {
+				start = i
+			}
+			continue
+		}
+		if start >= 0 {
+			token := lower[start:i]
+			for _, prefix := range prefixes {
+				if strings.HasPrefix(token, prefix) {
+					return true
+				}
+			}
+			start = -1
+		}
+	}
+	return false
 }
 
 type headingInfo struct {
@@ -471,5 +523,13 @@ func lintReferenceFocus(body, skillDir string) []LintFinding {
 		}
 	}
 	walk(body, map[string]bool{skillMDPath: true})
+	if len(visited) > 0 && !bodyHasTokenPrefix(body, "read", "load", "consult", "when", "whenever", "before", "after", "if", "need", "detail") {
+		out = append(out, LintFinding{
+			Code:       "reference-missing-load-guidance",
+			Message:    "SKILL.md references files but does not say when or why to load them; add conditional load guidance",
+			Confidence: "low",
+			Evidence:   "body: no reference load guidance",
+		})
+	}
 	return out
 }

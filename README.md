@@ -367,8 +367,9 @@ Color applies only to human labels (`ok`, `warning`) under the same rules as `va
 ### Lint heuristics
 
 All lint findings have `confidence` (`high`, `medium`, `low`) and non-empty `evidence`.
-Findings are ordered: description, body, scripts (sorted path), reference focus (DFS
-document order); duplicate `(code, evidence)` findings are emitted once.
+Findings are ordered: description, body (L4 rule order), scripts (sorted path), reference
+focus (DFS document order, then skill-level load guidance); duplicate `(code, evidence)`
+findings are emitted once.
 
 #### Description quality
 
@@ -390,6 +391,9 @@ Applied only when `description` is a present non-whitespace string. Evidence is
 | `body-missing-steps` | medium | No ordered list and no heading containing `step`, `workflow`, `procedure`, `instructions`, or `how to`. |
 | `body-missing-examples` | medium | No fenced/indented code block and no `example`, `e.g.`, `sample`, or `demo`. |
 | `body-missing-edge-cases` | low | No `edge case`, `error`, `troubleshoot`, `common issue`, `gotcha`, `limitation`, `failure`, or `fallback`. |
+| `body-missing-grounding` | low | No word token starting with `read`, `file`, `path`, `input`, `schema`, `definition`, `inspect`, `parse`, `source`, `repositor`, `repo`, `director`, `load`, `open`, `config`, `document`, or `data`. |
+| `body-missing-verification` | low | No word token starting with `verif`, `validat`, `check`, `test`, `confirm`, `assert`, or `lint`. |
+| `body-missing-recovery` | low | No word token starting with `error`, `fail`, `fallback`, `recover`, `retry`, `troubleshoot`, or `exception`. |
 
 #### Script hygiene
 
@@ -417,6 +421,7 @@ once, cycles stop, non-Markdown targets are skipped. Size/chain warnings remain 
 |------|------------|------|
 | `reference-file-no-headings` | low | Non-empty referenced Markdown file has no Markdown heading. |
 | `reference-file-many-sections` | low | Referenced Markdown file has more than 8 level-1/2 headings. |
+| `reference-missing-load-guidance` | low | At least one referenced Markdown file is traversed and `SKILL.md` has no word token starting with `read`, `load`, `consult`, `when`, `whenever`, `before`, `after`, `if`, `need`, or `detail`. |
 
 ## Audit output
 
@@ -515,7 +520,7 @@ truncated on a UTF-8 rune boundary. The user message is compact JSON
 
 ### Rubrics
 
-Prompt version `1` defines these rubric IDs:
+Prompt version `2` defines these rubric IDs:
 
 | Rubric ID | Focus |
 |-----------|-------|
@@ -525,6 +530,11 @@ Prompt version `1` defines these rubric IDs:
 | `script-quality` | Scripts are self-contained or document dependencies, include helpful errors, and handle edge cases (no finding if no scripts). |
 | `reference-focus` | Referenced files are focused and reasonably sized (no finding if no references). |
 | `split-advice` | Long `SKILL.md` content should move into referenced files (no finding when short). |
+| `grounding-verification` | Body explains how to identify or read inputs, files, schemas, or definitions and how to verify outputs before finishing. |
+| `scope-coherence` | Skill covers one coherent unit of work that is neither too narrow nor too broad. |
+| `trigger-precision` | Description states what the skill does and when to use it, is pushy about applicable contexts, and excludes near-miss contexts. |
+| `recovery-gotchas` | Skill includes failure/recovery guidance, edge cases, and environment-specific gotchas. |
+| `reference-load-guidance` | Referenced files are focused and `SKILL.md` says when or why to load each one. |
 
 License review is excluded.
 
@@ -540,7 +550,8 @@ evidence, suggestion, severity, confidence.
 Caching is enabled by default. Cache directory is
 `$XDG_CACHE_HOME/skillcheck/review` or `$HOME/.cache/skillcheck/review` (disabled if
 neither env var is set). Key is SHA-256 of prompt version, model, normalized base URL,
-and bundle JSON; cache files are `<key>.json` with mode `0600`. Cache hits skip HTTP;
+and bundle JSON; prompt version `2` invalidates version-1 cache entries. Cache files are
+`<key>.json` with mode `0600`. Cache hits skip HTTP;
 corrupt/invalid entries are treated as misses; cache read/write errors are ignored.
 `--no-cache` disables reads and writes.
 
@@ -693,7 +704,13 @@ Exactly one JSON object followed by a newline:
             "reason": "matches expected total",
             "evidence": "output contains 42.00"
           },
-          "error": ""
+          "error": "",
+          "duration_ms": 123,
+          "usage": {
+            "prompt_tokens": 100,
+            "completion_tokens": 20,
+            "total_tokens": 120
+          }
         }
       ]
     }
@@ -702,9 +719,12 @@ Exactly one JSON object followed by a newline:
 ```
 
 `results`, `cases`, and `assertions` are always arrays (`[]` when empty); `judge` is an
-object or `null`; `error` is always a string (`""` on success). Pre-case exit-3 errors
-print `{"results":[]}` with `--json`; exit-2 usage/config errors print nothing to stdout.
-JSON is never colored and is unaffected by `-q`.
+object or `null`; `error` is always a string (`""` on success). `duration_ms` is the
+non-negative wall-clock milliseconds for processing that case, and `usage` aggregates
+`prompt_tokens`, `completion_tokens`, and `total_tokens` across the case's execution and
+judge calls (zeros when the provider omits usage). Pre-case exit-3 errors print
+`{"results":[]}` with `--json`; exit-2 usage/config errors print nothing to stdout. JSON
+is never colored and is unaffected by `-q`.
 
 ## Non-goals
 

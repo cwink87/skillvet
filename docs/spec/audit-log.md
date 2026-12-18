@@ -437,3 +437,66 @@ all pass; build wrote ./skillcheck
 - **Functional correctness:** 172/172 top-level tests pass; AC1–AC50 covered.
 - **Regressions:** 0 existing tests weakened; validate/lint/audit/review output/exit contracts unchanged.
 - **Human calibration:** predicted all tests pass after implementation; actual 172/172 pass, 0 failures.
+
+## Follow-up 7 — Research-guided Phase 1
+
+**Approvals:** Phase 1 scope from `NOTES.md` approved by user; behavioral spec additions (L4.6–L4.8, L6.3, V4.1/V6.3 prompt v2, E4.8/E5.5/E7 metrics, AC51–AC53, assumptions A61–A67) and Follow-up 7 plan approved before implementation.
+
+### TDD evidence
+
+1. **Task P1-A (lint):** Updated lint fixtures/order expectations and added failing tests `TestL4_Body_MissingGrounding`, `TestL4_Body_MissingVerification`, `TestL4_Body_MissingRecovery`, `TestL6_ReferenceFocus_MissingLoadGuidance`; `go test` failed on missing codes and ordering. Implemented token-prefix matching and new findings in `lint.go`; tests passed.
+2. **Task P1-B (review v2):** Updated rubric assertions and added `TestV4_Review_PromptV2Rubrics` and `TestV6_Review_PromptV2CacheInvalidation`; tests failed on missing rubrics and v1 cache hit. Bumped prompt version to `2`, appended five rubrics, updated prompt; tests passed.
+3. **Task P1-C (eval metrics):** Added `TestE4_Eval_UsageCapture`, `TestE6_Eval_Metrics`, and extended CLI JSON schema assertions; tests failed on undefined `EvalUsage`/`DurationMS` and missing JSON fields. Extended provider helper to return usage, added per-case aggregation/duration, and updated CLI JSON renderer; tests passed.
+4. **Task P1-D (docs):** Extended README topic test first; failed on missing new codes/rubrics/metrics. Updated `README.md`, `NOTES.md` Phase 1 checkboxes, and spec docs; tests passed.
+
+### Changes
+
+- `internal/skill/lint.go` — new low-confidence heuristics: `body-missing-grounding`, `body-missing-verification`, `body-missing-recovery`, `reference-missing-load-guidance`; ASCII word-token prefix matcher; L4/L6 ordering.
+- `internal/skill/lint_test.go` — new heuristic tests; updated fixtures/ordering expectations.
+- `internal/skill/review.go` — prompt version `2`; appended `grounding-verification`, `scope-coherence`, `trigger-precision`, `recovery-gotchas`, `reference-load-guidance`; cache invalidation via version bump.
+- `internal/skill/review_test.go` — prompt v2 rubric/order tests and v1 cache-invalidation test.
+- `internal/skill/llm.go` — parses provider `usage` (`prompt_tokens`, `completion_tokens`, `total_tokens`) tolerantly; `postChatCompletion` returns `chatUsage`.
+- `internal/skill/eval.go` — `EvalUsage`, per-case `DurationMS` and aggregated `Usage`; execution/judge usage capture; human output unchanged.
+- `internal/skill/eval_test.go` — usage capture/fallback/judge-error and metrics tests.
+- `internal/cli/run.go` — eval JSON case output includes `duration_ms` and `usage`.
+- `internal/cli/run_test.go` — JSON metrics assertions; updated lint/review/README topic expectations.
+- `README.md`, `NOTES.md` — Phase 1 documentation and checkboxes.
+- `docs/spec/{behavioral-spec,clarification-log,context-map,plan,audit-log}.md` — spec/plan/audit updates.
+
+### Verification evidence
+
+```text
+$ mise exec -- go test ./...
+ok  	github.com/cwink/skillcheck/internal/cli	0.491s
+ok  	github.com/cwink/skillcheck/internal/skill	0.663s
+
+$ mise exec -- go vet ./...
+(no output, exit 0)
+
+$ mise exec -- go build ./...
+(no output, exit 0)
+
+$ mise exec -- golangci-lint run
+0 issues.
+
+$ mise run test && mise run lint && mise run build
+all pass; build wrote ./skillcheck
+```
+
+- Test count: 180 top-level `--- PASS` tests, 0 failures.
+- Smoke: `skillcheck validate`/`lint` on `.agents/skills/skillcheck` and `.agents/skills/idea-to-implementation` remain clean.
+- File inventory: modified files match declared Follow-up 7 scope (`internal/skill/{lint,lint_test,review,review_test,llm,eval,eval_test}.go`, `internal/cli/{run,run_test}.go`, `README.md`, `NOTES.md`, `docs/spec/*`). Untracked `.agents/skills/idea-to-implementation/` and research docs remain untouched.
+
+### Follow-up 7 requirement evidence
+
+| Requirement | Tests |
+|-------------|-------|
+| L4.6–L4.8, L6.3 (AC51) | `TestL4_Body_MissingGrounding`, `TestL4_Body_MissingVerification`, `TestL4_Body_MissingRecovery`, `TestL6_ReferenceFocus_MissingLoadGuidance`, `TestL2_Lint_Ordering` |
+| V4.1, V6.3 (AC52) | `TestV2_Review_RequestShape`, `TestV4_Review_PromptV2Rubrics`, `TestV6_Review_PromptV2CacheInvalidation` |
+| E4.8, E5.5, E7 (AC53) | `TestE4_Eval_UsageCapture`, `TestE6_Eval_Metrics`, `TestE8_Eval_JSONOutput_Schema` |
+
+### Updated measurements
+
+- **Functional correctness:** 180/180 top-level tests pass; AC1–AC53 covered.
+- **Regressions:** 0 existing tests weakened; `validate`, `audit`, and human output/exit contracts unchanged.
+- **Human calibration:** predicted all tests pass after implementation; actual 180/180 pass, 0 failures.

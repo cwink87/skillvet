@@ -50,6 +50,13 @@ type EvalJudgeResult struct {
 	Evidence string `json:"evidence"`
 }
 
+// EvalUsage is the aggregated token usage for one eval case.
+type EvalUsage struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	TotalTokens      int `json:"total_tokens"`
+}
+
 // EvalCaseResult is the outcome of one eval case.
 type EvalCaseResult struct {
 	ID         string                `json:"id"`
@@ -58,6 +65,8 @@ type EvalCaseResult struct {
 	Assertions []EvalAssertionResult `json:"assertions"`
 	Judge      *EvalJudgeResult      `json:"judge"`
 	Error      string                `json:"error"`
+	DurationMS int64                 `json:"duration_ms"`
+	Usage      EvalUsage             `json:"usage"`
 }
 
 // EvalResult is the outcome of evaluating one skill directory.
@@ -221,9 +230,16 @@ func Eval(pathArg string, opts EvalOptions) (res EvalResult) {
 	res.Cases = make([]EvalCaseResult, 0, len(cases))
 
 	for _, c := range cases {
+		start := time.Now()
 		cr := EvalCaseResult{
 			ID:         c.id,
 			Assertions: make([]EvalAssertionResult, 0),
+		}
+		var caseUsage chatUsage
+		finish := func(cr EvalCaseResult) {
+			cr.DurationMS = time.Since(start).Milliseconds()
+			cr.Usage = EvalUsage(caseUsage)
+			res.Cases = append(res.Cases, cr)
 		}
 
 		exclude := make(map[string]bool)
@@ -241,23 +257,23 @@ func Eval(pathArg string, opts EvalOptions) (res EvalResult) {
 		files, err := loadEvalInputFiles(manifestDir, c.inputFiles)
 		if err != nil {
 			cr.Error = err.Error()
-			res.Cases = append(res.Cases, cr)
+			finish(cr)
 			continue
 		}
 		bundleJSON, err := filterReviewBundle(baseBundle, exclude)
 		if err != nil {
 			cr.Error = fmt.Sprintf("build eval bundle: %v", err)
-			res.Cases = append(res.Cases, cr)
+			finish(cr)
 			continue
 		}
 		userData, err := json.Marshal(evalUserMessage{Prompt: c.prompt, InputFiles: files})
 		if err != nil {
 			cr.Error = fmt.Sprintf("marshal eval prompt: %v", err)
-			res.Cases = append(res.Cases, cr)
+			finish(cr)
 			continue
 		}
 		system := evalSystemPrompt + "\n\n" + string(bundleJSON)
-		output, err := postChatCompletion(chatOptions{
+		output, execUsage, err := postChatCompletion(chatOptions{
 			BaseURL: opts.BaseURL,
 			APIKey:  opts.APIKey,
 			Timeout: opts.Timeout,
@@ -265,9 +281,12 @@ func Eval(pathArg string, opts EvalOptions) (res EvalResult) {
 			{Role: "system", Content: system},
 			{Role: "user", Content: string(userData)},
 		})
+		caseUsage.PromptTokens += execUsage.PromptTokens
+		caseUsage.CompletionTokens += execUsage.CompletionTokens
+		caseUsage.TotalTokens += execUsage.TotalTokens
 		if err != nil {
 			cr.Error = err.Error()
-			res.Cases = append(res.Cases, cr)
+			finish(cr)
 			continue
 		}
 		cr.Output = output
@@ -287,17 +306,20 @@ func Eval(pathArg string, opts EvalOptions) (res EvalResult) {
 
 		judgePassed := true
 		if c.hasExpected {
-			judge, judgeErr := callEvalJudge(opts, judgeModel, c.prompt, c.expectedOutput, output)
+			judge, judgeUsage, judgeErr := callEvalJudge(opts, judgeModel, c.prompt, c.expectedOutput, output)
+			caseUsage.PromptTokens += judgeUsage.PromptTokens
+			caseUsage.CompletionTokens += judgeUsage.CompletionTokens
+			caseUsage.TotalTokens += judgeUsage.TotalTokens
 			if judgeErr != nil {
 				cr.Error = judgeErr.Error()
-				res.Cases = append(res.Cases, cr)
+				finish(cr)
 				continue
 			}
 			cr.Judge = judge
 			judgePassed = judge.Passed
 		}
 		cr.Passed = allAssertionsPass && judgePassed
-		res.Cases = append(res.Cases, cr)
+		finish(cr)
 	}
 	return res
 }
@@ -608,16 +630,16 @@ func evalAssertionPass(a evalAssertion, output string) bool {
 	}
 }
 
-func callEvalJudge(opts EvalOptions, judgeModel, prompt, expected, actual string) (*EvalJudgeResult, error) {
+func callEvalJudge(opts EvalOptions, judgeModel, prompt, expected, actual string) (*EvalJudgeResult, chatUsage, error) {
 	payload, err := json.Marshal(evalJudgePayload{
 		Prompt:         prompt,
 		ExpectedOutput: expected,
 		ActualOutput:   actual,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("marshal eval judge request: %w", err)
+		return nil, chatUsage{}, fmt.Errorf("marshal eval judge request: %w", err)
 	}
-	content, err := postChatCompletion(chatOptions{
+	content, usage, err := postChatCompletion(chatOptions{
 		BaseURL: opts.BaseURL,
 		APIKey:  opts.APIKey,
 		Timeout: opts.Timeout,
@@ -626,9 +648,10 @@ func callEvalJudge(opts EvalOptions, judgeModel, prompt, expected, actual string
 		{Role: "user", Content: string(payload)},
 	})
 	if err != nil {
-		return nil, err
+		return nil, usage, err
 	}
-	return parseEvalJudgeResponse(content)
+	judge, err := parseEvalJudgeResponse(content)
+	return judge, usage, err
 }
 
 func parseEvalJudgeResponse(content string) (*EvalJudgeResult, error) {

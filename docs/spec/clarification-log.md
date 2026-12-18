@@ -40,6 +40,10 @@
 | Q35 | Ambiguity | What skill content does the execution model receive? | Full review bundle (manifest + capped content) in the system message. | Answered |
 | Q36 | Ambiguity | Case error handling and output detail? | Continue remaining cases; provider/input error recorded on the case with exit 3 precedence; JSON includes model output, assertion results, and judge result/reason. | Answered |
 
+| Q37 | Ambiguity | Phase 1 scope? | Implement all three Phase 1 roadmap items: research-guided lint heuristics, review prompt v2 rubrics, and eval metrics. | Answered |
+| Q38 | Ambiguity | Review v2 rubric compatibility? | Keep the existing six rubric IDs in order and append five new rubric IDs; bump prompt version to `2` to invalidate cache; license review remains excluded. | Answered |
+| Q39 | Ambiguity | Eval metrics output shape? | Add per-case aggregate `usage` (`prompt_tokens`, `completion_tokens`, `total_tokens`) and `duration_ms` to JSON case results; keep human output unchanged. | Answered |
+
 ## Assumptions (not asked, made explicit)
 
 | ID | Assumption | Rationale |
@@ -104,3 +108,10 @@
 | A58 | Eval manifest requires at least one case and at least one grading criterion per case. | Avoids meaningless evals and vacuous passes. |
 | A59 | Judge model precedence: `--judge-model` > `SKILLCHECK_LLM_JUDGE_MODEL` > execution model. | Predictable override behavior. |
 | A60 | Eval pre-case exit-3 errors with `--json` print `{"results":[]}`; exit-2 config/usage errors print nothing to stdout; JSON is never colored and unaffected by `-q`. | Consistent machine-output contract and stdout/stderr separation. |
+| A61 | Lint grounding/verification/recovery use case-insensitive ASCII alphanumeric word-token prefix matching with the documented stem sets; this avoids substring false positives such as `data` inside `metadata`. | Deterministic, low-false-positive keyword matching. |
+| A62 | `reference-missing-load-guidance` is emitted once per skill only when at least one existing referenced Markdown file is traversed and `SKILL.md` lacks load cues (`read`, `load`, `consult`, `when`, `whenever`, `before`, `after`, `if`, `need`, `detail`); evidence is `body: no reference load guidance`. | Conditional loading guidance only matters when references exist; single skill-level finding avoids noise. |
+| A63 | All Phase 1 lint findings have confidence `low` and are advisory; body-empty short-circuits all new body heuristics; ordering is L4.2–L4.8 then L6.1/L6.2 per file then L6.3 once. | Matches roadmap guardrails and deterministic lint ordering. |
+| A64 | Review prompt version `2` preserves existing six rubric IDs first and appends `grounding-verification`, `scope-coherence`, `trigger-precision`, `recovery-gotchas`, `reference-load-guidance` in that order; existing finding schema unchanged. | Backward-compatible rubric extension with clean cache invalidation. |
+| A65 | Eval `usage` is the sum across execution and judge calls for the case; missing/non-numeric usage fields default to zero. `duration_ms` measures whole case processing and is non-negative. | Per-case metrics are sufficient for Phase 1 and avoid schema churn. |
+| A66 | Lint, review, and eval human output and exit contracts are unchanged; only JSON output gains the eval metrics fields and new lint codes/review rubrics. | Preserves existing CLI contracts while enabling richer machine output. |
+| A67 | Phase 1 adds no new CLI flags or commands. | Keeps scope focused; metrics and rubrics use existing invocation paths. |

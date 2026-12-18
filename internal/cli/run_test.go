@@ -700,8 +700,12 @@ func TestR17_README_CoversRequiredTopics(t *testing.T) {
 		"--strict",
 		"description-too-short",
 		"body-missing-steps",
+		"body-missing-grounding",
+		"body-missing-verification",
+		"body-missing-recovery",
 		"script-not-executable",
 		"reference-file-no-headings",
+		"reference-missing-load-guidance",
 		"skillcheck audit",
 		"duplicate-name",
 		"metadata-key-conflict",
@@ -714,6 +718,11 @@ func TestR17_README_CoversRequiredTopics(t *testing.T) {
 		"--no-cache",
 		"SKILLCHECK_LLM_BASE_URL",
 		"description-what-when",
+		"grounding-verification",
+		"scope-coherence",
+		"trigger-precision",
+		"recovery-gotchas",
+		"reference-load-guidance",
 		"rubric_id",
 		"review: ok",
 		"skillcheck eval",
@@ -726,6 +735,10 @@ func TestR17_README_CoversRequiredTopics(t *testing.T) {
 		"expected_output",
 		"not_contains",
 		"input_files",
+		"duration_ms",
+		"prompt_tokens",
+		"completion_tokens",
+		"total_tokens",
 		"confidence",
 		"evidence",
 		"Non-goals",
@@ -739,7 +752,7 @@ func TestR17_README_CoversRequiredTopics(t *testing.T) {
 
 // --- L7/L8: lint command ---
 
-const cleanLintMD = "---\nname: my-skill\ndescription: \"Extract PDF text and fill forms. Use when handling PDFs.\"\n---\n# Steps\n1. Run the tool.\n```sh\necho ok\n```\nHandle errors gracefully.\n"
+const cleanLintMD = "---\nname: my-skill\ndescription: \"Extract PDF text and fill forms. Use when handling PDFs.\"\n---\n# Steps\n1. Read the input file and verify the output.\n```sh\necho ok\n```\nHandle errors gracefully.\n"
 
 func makeCleanLintSkill(t *testing.T, name string) string {
 	t.Helper()
@@ -821,14 +834,17 @@ func TestL8_Lint_HumanOutput_ExactFormat(t *testing.T) {
 	}
 
 	manyRes := run(t, []string{"lint", many}, nil, false)
-	if !strings.HasPrefix(manyRes.stdout, many+": 4 findings\n") {
-		t.Fatalf("expected 4 findings header, got %q", manyRes.stdout)
+	if !strings.HasPrefix(manyRes.stdout, many+": 7 findings\n") {
+		t.Fatalf("expected 7 findings header, got %q", manyRes.stdout)
 	}
 	for _, want := range []string{
 		"  warning [body-missing-headings] (low):",
 		"  warning [body-missing-steps] (medium):",
 		"  warning [body-missing-examples] (medium):",
 		"  warning [body-missing-edge-cases] (low):",
+		"  warning [body-missing-grounding] (low):",
+		"  warning [body-missing-verification] (low):",
+		"  warning [body-missing-recovery] (low):",
 	} {
 		if !strings.Contains(manyRes.stdout, want) {
 			t.Fatalf("output missing %q:\n%s", want, manyRes.stdout)
@@ -1420,6 +1436,21 @@ func cliChatEnvelope(content string) string {
 	payload := map[string]any{
 		"choices": []map[string]any{
 			{"message": map[string]any{"content": content}},
+		},
+	}
+	data, _ := json.Marshal(payload)
+	return string(data)
+}
+
+func cliChatEnvelopeUsage(content string, promptTokens, completionTokens, totalTokens int) string {
+	payload := map[string]any{
+		"choices": []map[string]any{
+			{"message": map[string]any{"content": content}},
+		},
+		"usage": map[string]any{
+			"prompt_tokens":     promptTokens,
+			"completion_tokens": completionTokens,
+			"total_tokens":      totalTokens,
 		},
 	}
 	data, _ := json.Marshal(payload)
@@ -2099,9 +2130,9 @@ func TestE8_Eval_JSONOutput_Schema(t *testing.T) {
 	server := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
 		switch call {
 		case 1:
-			return http.StatusOK, cliChatEnvelope("actual")
+			return http.StatusOK, cliChatEnvelopeUsage("actual", 10, 5, 15)
 		case 2:
-			return http.StatusOK, cliChatEnvelope(cliEvalJudgeContent(true, "matches", "evidence"))
+			return http.StatusOK, cliChatEnvelopeUsage(cliEvalJudgeContent(true, "matches", "evidence"), 20, 3, 23)
 		default:
 			return http.StatusInternalServerError, "oops"
 		}
@@ -2130,7 +2161,13 @@ func TestE8_Eval_JSONOutput_Schema(t *testing.T) {
 					Reason   string `json:"reason"`
 					Evidence string `json:"evidence"`
 				} `json:"judge"`
-				Error string `json:"error"`
+				Error      string `json:"error"`
+				DurationMS int64  `json:"duration_ms"`
+				Usage      struct {
+					PromptTokens     int `json:"prompt_tokens"`
+					CompletionTokens int `json:"completion_tokens"`
+					TotalTokens      int `json:"total_tokens"`
+				} `json:"usage"`
 			} `json:"cases"`
 		} `json:"results"`
 	}
@@ -2144,6 +2181,12 @@ func TestE8_Eval_JSONOutput_Schema(t *testing.T) {
 	if c0.ID != "pass" || !c0.Passed || c0.Output != "actual" || c0.Error != "" {
 		t.Fatalf("unexpected pass case: %+v", c0)
 	}
+	if c0.DurationMS < 0 {
+		t.Fatalf("duration_ms must be non-negative: %+v", c0)
+	}
+	if c0.Usage.PromptTokens != 30 || c0.Usage.CompletionTokens != 8 || c0.Usage.TotalTokens != 38 {
+		t.Fatalf("unexpected summed usage: %+v", c0.Usage)
+	}
 	if len(c0.Assertions) != 1 || c0.Assertions[0].Type != "contains" || c0.Assertions[0].Value != "actual" || !c0.Assertions[0].Passed {
 		t.Fatalf("unexpected assertions: %+v", c0.Assertions)
 	}
@@ -2154,11 +2197,23 @@ func TestE8_Eval_JSONOutput_Schema(t *testing.T) {
 	if c1.ID != "err" || c1.Passed || c1.Output != "" || c1.Judge != nil || c1.Error == "" {
 		t.Fatalf("unexpected error case: %+v", c1)
 	}
+	if c1.DurationMS < 0 || c1.Usage != (struct {
+		PromptTokens     int `json:"prompt_tokens"`
+		CompletionTokens int `json:"completion_tokens"`
+		TotalTokens      int `json:"total_tokens"`
+	}{}) {
+		t.Fatalf("error case metrics must be zero usage and non-negative duration: %+v", c1)
+	}
 	if c1.Assertions == nil || len(c1.Assertions) != 0 {
 		t.Fatalf("error case assertions must be empty array: %+v", c1.Assertions)
 	}
 	if !strings.Contains(res.stdout, `"judge":null`) || !strings.Contains(res.stdout, `"assertions":[]`) || !strings.Contains(res.stdout, `"error":""`) {
 		t.Fatalf("JSON should use stable null/array/string shapes: %s", res.stdout)
+	}
+	for _, field := range []string{`"duration_ms":`, `"usage":`, `"prompt_tokens":`, `"completion_tokens":`, `"total_tokens":`} {
+		if !strings.Contains(res.stdout, field) {
+			t.Fatalf("eval JSON missing %s: %s", field, res.stdout)
+		}
 	}
 
 	t.Run("quiet does not suppress json", func(t *testing.T) {

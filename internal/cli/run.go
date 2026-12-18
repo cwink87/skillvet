@@ -728,6 +728,12 @@ type evalJSONJudge struct {
 	Evidence string `json:"evidence"`
 }
 
+type evalJSONUsage struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	TotalTokens      int `json:"total_tokens"`
+}
+
 type evalJSONCase struct {
 	ID         string              `json:"id"`
 	Passed     bool                `json:"passed"`
@@ -735,6 +741,8 @@ type evalJSONCase struct {
 	Assertions []evalJSONAssertion `json:"assertions"`
 	Judge      *evalJSONJudge      `json:"judge"`
 	Error      string              `json:"error"`
+	DurationMS int64               `json:"duration_ms"`
+	Usage      evalJSONUsage       `json:"usage"`
 }
 
 type evalJSONResult struct {
@@ -760,6 +768,12 @@ func writeEvalJSON(w io.Writer, results []skill.EvalResult) {
 				Output:     c.Output,
 				Assertions: make([]evalJSONAssertion, 0, len(c.Assertions)),
 				Error:      c.Error,
+				DurationMS: c.DurationMS,
+				Usage: evalJSONUsage{
+					PromptTokens:     c.Usage.PromptTokens,
+					CompletionTokens: c.Usage.CompletionTokens,
+					TotalTokens:      c.Usage.TotalTokens,
+				},
 			}
 			for _, a := range c.Assertions {
 				jc.Assertions = append(jc.Assertions, evalJSONAssertion{

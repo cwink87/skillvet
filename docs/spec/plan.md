@@ -495,3 +495,66 @@
 - `mise exec -- golangci-lint run`
 - `mise run test && mise run lint && mise run build`
 - `git status --porcelain`
+
+---
+
+## Follow-up 7 — Research-guided Phase 1
+
+**Scope:** implement Phase 1 from `NOTES.md`: research-guided lint heuristics, review prompt v2 rubrics, and eval per-case token/duration metrics. `validate`, `audit`, and all existing human output/exit contracts remain unchanged. No new CLI flags or commands.
+
+**Declared file scope:**
+- `internal/skill/lint.go`
+- `internal/skill/lint_test.go`
+- `internal/skill/review.go`
+- `internal/skill/review_test.go`
+- `internal/skill/llm.go`
+- `internal/skill/eval.go`
+- `internal/skill/eval_test.go`
+- `internal/cli/run.go`
+- `internal/cli/run_test.go`
+- `README.md`
+- `NOTES.md`
+- `docs/spec/{behavioral-spec,clarification-log,context-map,plan,audit-log}.md`
+
+### Task P1-A — Research-guided lint heuristics (L4.6–L4.8, L6.3, AC51)
+
+**Tests first (`internal/skill/lint_test.go`, must fail before implementation):**
+- `TestL4_Body_MissingGrounding`: missing/present grounding word-prefix cases; evidence/confidence low; substring safety (`metadata` does not satisfy `data`).
+- `TestL4_Body_MissingVerification`: missing/present verification stem cases (`verify`, `validate`, `check`, `test`, `confirm`, `assert`, `lint`); low confidence/evidence.
+- `TestL4_Body_MissingRecovery`: missing/present recovery stem cases (`error`, `fail`, `fallback`, `recover`, `retry`, `troubleshoot`, `exception`); low confidence/evidence.
+- `TestL6_ReferenceFocus_MissingLoadGuidance`: no finding without traversed Markdown; finding when referenced Markdown exists and body lacks load cues; no finding for `read`/`when`/`if`/`need`/`detail` cues; emitted once after per-file reference findings; body-empty skips body heuristics.
+- Update existing lint fixtures/ordering expectations to include the new body/reference findings where appropriate; preserve existing heuristic behavior and exact ordering.
+
+**Implementation:** add ASCII word-token prefix matching helper; add L4.6–L4.8 in `lintBodyFindings`; add L6.3 in `lintReferenceFocus`; update ordering/dedupe behavior.
+
+### Task P1-B — Review prompt v2 rubrics (V4.1, V6.3, AC52)
+
+**Tests first (`internal/skill/review_test.go`, must fail before implementation):**
+- Update `TestV2_Review_RequestShape` to assert all 11 rubric IDs in prompt in order (existing 6 + 5 new).
+- Add `TestV4_Review_PromptV2Rubrics`: prompt version 2 marker/instructions include new rubric descriptions; response findings using each new rubric are accepted and sorted by rubric order; old six still accepted; license excluded.
+- Add cache invalidation test: write a version-1 cache entry for the bundle and verify Review with prompt version 2 misses it and calls provider, then caches under the new key.
+
+**Implementation:** bump `reviewPromptVersion` to `2`; append `grounding-verification`, `scope-coherence`, `trigger-precision`, `recovery-gotchas`, `reference-load-guidance` to rubric order and prompt; existing validation/sort/dedupe handles them.
+
+### Task P1-C — Eval metrics and CLI JSON (E4.8, E5.5, E7, AC53)
+
+**Tests first (`internal/skill/eval_test.go` and `internal/cli/run_test.go`, must fail before implementation):**
+- `TestE4_Eval_UsageCapture`: fake provider returns `usage`; missing/non-numeric usage defaults to zeros; execution + judge usage summed per case; failed execution/judge preserves captured usage behavior.
+- `TestE6_Eval_Metrics`: case results include non-negative `duration_ms` and `usage`; error cases include metrics fields with zero usage when no provider response; deterministic order preserved.
+- Update/add CLI JSON tests: `TestE8_Eval_JSONOutput_Schema` asserts `duration_ms` and `usage` fields present on success and error cases; human output tests unchanged; other commands unchanged.
+
+**Implementation:** extend `chatResponse`/`postChatCompletion` to return `chatUsage`; ignore usage in review; accumulate execution+judge usage and measure case duration in `Eval`; add `EvalUsage` and `DurationMS` to `EvalCaseResult`; update CLI `evalJSONCase`/`writeEvalJSON` to emit metrics.
+
+### Task P1-D — Docs and verification
+
+- Update `README.md` with new lint codes, review v2 rubric IDs/cache invalidation, and eval JSON metrics fields.
+- Update `NOTES.md` Phase 1 checkboxes to complete.
+- Update `docs/spec/audit-log.md` with approvals, TDD evidence, inventory, verification, measurements.
+
+**Verification commands:**
+- `mise exec -- go test ./...`
+- `mise exec -- go vet ./...`
+- `mise exec -- go build ./...`
+- `mise exec -- golangci-lint run`
+- `mise run test && mise run lint && mise run build`
+- `git status --porcelain`

@@ -1,6 +1,8 @@
 package skill_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -154,6 +156,8 @@ func TestV2_Review_RequestShape(t *testing.T) {
 	for _, rubric := range []string{
 		"description-what-when", "body-sections", "compatibility-necessity",
 		"script-quality", "reference-focus", "split-advice",
+		"grounding-verification", "scope-coherence", "trigger-precision",
+		"recovery-gotchas", "reference-load-guidance",
 	} {
 		if !strings.Contains(system, rubric) {
 			t.Fatalf("system prompt missing rubric %q", rubric)
@@ -554,5 +558,120 @@ func TestV6_Review_Cache(t *testing.T) {
 	bad := skill.Review(dir, optsBadCache)
 	if bad.Error != "" {
 		t.Fatalf("cache write errors must be ignored, got %q", bad.Error)
+	}
+}
+
+func TestV4_Review_PromptV2Rubrics(t *testing.T) {
+	dir := makeSkill(t, "my-skill", "---\nname: my-skill\ndescription: \"Extract PDFs. Use when handling PDFs.\"\n---\nBody\n")
+
+	t.Run("prompt contains all rubric IDs and descriptions", func(t *testing.T) {
+		server := newReviewServer(t, func(call int, req reviewRequest) (int, string) {
+			return http.StatusOK, chatEnvelope(findingsContent())
+		})
+		res := skill.Review(dir, reviewOpts(server.URL))
+		if res.Error != "" {
+			t.Fatalf("unexpected error: %q", res.Error)
+		}
+		system := server.Last.Messages[0].Content
+		for _, rubric := range []string{
+			"description-what-when", "body-sections", "compatibility-necessity",
+			"script-quality", "reference-focus", "split-advice",
+			"grounding-verification", "scope-coherence", "trigger-precision",
+			"recovery-gotchas", "reference-load-guidance",
+		} {
+			if !strings.Contains(system, rubric) {
+				t.Fatalf("system prompt missing rubric %q", rubric)
+			}
+		}
+		for _, phrase := range []string{
+			"identify or read inputs",
+			"verify outputs",
+			"coherent unit of work",
+			"pushy about applicable contexts",
+			"near-miss contexts",
+			"failure/recovery guidance",
+			"environment-specific gotchas",
+			"when or why to load",
+		} {
+			if !strings.Contains(strings.ToLower(system), phrase) {
+				t.Fatalf("system prompt missing v2 rubric guidance %q", phrase)
+			}
+		}
+	})
+
+	t.Run("new rubrics accepted and sorted after existing rubrics", func(t *testing.T) {
+		findings := []map[string]any{
+			reviewFinding("reference-load-guidance", "warning", "low", "e5", "s5"),
+			reviewFinding("grounding-verification", "warning", "medium", "e1", "s1"),
+			reviewFinding("trigger-precision", "info", "medium", "e3", "s3"),
+			reviewFinding("scope-coherence", "info", "low", "e2", "s2"),
+			reviewFinding("recovery-gotchas", "warning", "low", "e4", "s4"),
+			reviewFinding("split-advice", "info", "low", "old", "old"),
+		}
+		server := newReviewServer(t, func(call int, req reviewRequest) (int, string) {
+			return http.StatusOK, chatEnvelope(findingsContent(findings...))
+		})
+		res := skill.Review(dir, reviewOpts(server.URL))
+		if res.Error != "" {
+			t.Fatalf("unexpected error: %q", res.Error)
+		}
+		if len(res.Findings) != 6 {
+			t.Fatalf("expected 6 findings, got %+v", res.Findings)
+		}
+		wantOrder := []string{
+			"split-advice",
+			"grounding-verification",
+			"scope-coherence",
+			"trigger-precision",
+			"recovery-gotchas",
+			"reference-load-guidance",
+		}
+		for i, want := range wantOrder {
+			if res.Findings[i].RubricID != want {
+				t.Fatalf("finding %d: want rubric %q, got %+v", i, want, res.Findings)
+			}
+		}
+	})
+}
+
+func TestV6_Review_PromptV2CacheInvalidation(t *testing.T) {
+	dir := makeSkill(t, "my-skill", "---\nname: my-skill\ndescription: \"Extract PDFs. Use when handling PDFs.\"\n---\nBody\n")
+	content := findingsContent(reviewFinding("body-sections", "warning", "medium", "e", "s"))
+	server := newReviewServer(t, func(call int, req reviewRequest) (int, string) {
+		return http.StatusOK, chatEnvelope(content)
+	})
+
+	// Capture the bundle without writing a v2 cache entry.
+	opts := reviewOpts(server.URL)
+	opts.NoCache = true
+	first := skill.Review(dir, opts)
+	if first.Error != "" {
+		t.Fatalf("unexpected first error: %q", first.Error)
+	}
+	bundleJSON := server.Last.Messages[1].Content
+	normalizedBaseURL := strings.TrimRight(server.URL, "/")
+	v1Key := sha256.Sum256([]byte("1\n" + opts.Model + "\n" + normalizedBaseURL + "\n" + bundleJSON))
+	cacheDir := t.TempDir()
+	v1Path := filepath.Join(cacheDir, hex.EncodeToString(v1Key[:])+".json")
+	writeFile(t, v1Path, content)
+
+	// Prompt version 2 must miss the version-1 cache entry and call the provider.
+	opts.NoCache = false
+	opts.CacheDir = cacheDir
+	second := skill.Review(dir, opts)
+	if second.Error != "" || len(second.Findings) != 1 {
+		t.Fatalf("unexpected second result: %+v", second)
+	}
+	if server.Calls != 2 {
+		t.Fatalf("prompt version 2 must miss v1 cache, got %d calls", server.Calls)
+	}
+
+	// The new version-2 cache entry is used on the next call.
+	third := skill.Review(dir, opts)
+	if third.Error != "" || len(third.Findings) != 1 {
+		t.Fatalf("unexpected third result: %+v", third)
+	}
+	if server.Calls != 2 {
+		t.Fatalf("v2 cache should be reused, got %d calls", server.Calls)
 	}
 }

@@ -218,7 +218,7 @@
 
 - L2.1 Every finding has a stable kebab-case `code`, non-empty `message`, `confidence` (`high`, `medium`, or `low`), and non-empty `evidence`.
 - L2.2 Findings are advisory warnings only; there are no lint errors.
-- L2.3 Findings are deterministic and ordered by rule group: description, body, scripts, reference focus; within scripts by sorted skill-root-relative path; within reference focus by depth-first document order.
+- L2.3 Findings are deterministic and ordered by rule group: description, body, scripts, reference focus; within body by L4 rule order; within scripts by sorted skill-root-relative path; within reference focus by depth-first document order, then skill-level L6.3.
 - L2.4 Duplicate findings with the same `(code, evidence)` within a path are emitted once.
 
 ### L3 — Description quality heuristics
@@ -231,11 +231,15 @@ Apply only when L1.4 is satisfied (present non-whitespace string). Evidence is `
 
 ### L4 — Body structure heuristics
 
-- L4.1 If the body is empty or whitespace-only, emit only `body-empty` (confidence `high`, evidence `body is empty`) and skip L4.2–L4.5.
+- L4.1 If the body is empty or whitespace-only, emit only `body-empty` (confidence `high`, evidence `body is empty`) and skip L4.2–L4.8.
 - L4.2 `body-missing-headings` — non-empty body has no Markdown heading (ATX or setext). Confidence: `low`. Evidence: `body has no headings`.
 - L4.3 `body-missing-steps` — body has no ordered list and no heading whose text (case-insensitive) contains `step`, `workflow`, `procedure`, `instructions`, or `how to`. Confidence: `medium`. Evidence: `body: no step-like content`.
 - L4.4 `body-missing-examples` — body has no fenced/indented code block and lowercased body contains none of `example`, `e.g.`, `sample`, `demo`. Confidence: `medium`. Evidence: `body: no examples`.
 - L4.5 `body-missing-edge-cases` — lowercased body contains none of `edge case`, `error`, `troubleshoot`, `common issue`, `gotcha`, `limitation`, `failure`, `fallback`. Confidence: `low`. Evidence: `body: no edge-case guidance`.
+- L4.6 `body-missing-grounding` — lowercased body has no ASCII alphanumeric word token starting with any of `read`, `file`, `path`, `input`, `schema`, `definition`, `inspect`, `parse`, `source`, `repositor`, `repo`, `director`, `load`, `open`, `config`, `document`, `data`. Confidence: `low`. Evidence: `body: no grounding guidance`. Message asks to explain how to identify or read inputs, files, schemas, or definitions.
+- L4.7 `body-missing-verification` — lowercased body has no ASCII alphanumeric word token starting with any of `verif`, `validat`, `check`, `test`, `confirm`, `assert`, `lint`. Confidence: `low`. Evidence: `body: no verification guidance`. Message asks to include a verification or validation step.
+- L4.8 `body-missing-recovery` — lowercased body has no ASCII alphanumeric word token starting with any of `error`, `fail`, `fallback`, `recover`, `retry`, `troubleshoot`, `exception`. Confidence: `low`. Evidence: `body: no recovery guidance`. Message asks to include failure, fallback, or recovery guidance.
+- Rule order: L4.2, L4.3, L4.4, L4.5, L4.6, L4.7, L4.8.
 
 ### L5 — Script hygiene heuristics
 
@@ -255,7 +259,8 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 
 - L6.1 `reference-file-no-headings` — referenced Markdown file is non-empty and has no Markdown heading. Confidence: `low`. Evidence: relative path.
 - L6.2 `reference-file-many-sections` — referenced Markdown file has more than 8 headings of level 1 or 2. Confidence: `low`. Evidence: relative path.
-- Rule order per file: L6.1, L6.2.
+- L6.3 `reference-missing-load-guidance` — if at least one existing referenced Markdown file is traversed by L6, and the lowercased `SKILL.md` body has no ASCII alphanumeric word token starting with any of `read`, `load`, `consult`, `when`, `whenever`, `before`, `after`, `if`, `need`, `detail`, emit one finding. Confidence: `low`. Evidence: `body: no reference load guidance`. Message asks to say when or why to load referenced files.
+- Rule order: per file in depth-first document order L6.1 then L6.2; then skill-level L6.3 once after all per-file findings.
 
 ### L7 — Lint exit codes
 
@@ -407,13 +412,18 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 
 ### V4 — Rubrics and prompt
 
-- V4.1 System prompt version is `1` and defines these rubric IDs:
+- V4.1 System prompt version is `2` and defines these rubric IDs in order:
   - `description-what-when` — description explains what the skill does, when to use it, and includes relevant keywords;
   - `body-sections` — body has step-by-step instructions, examples of inputs/outputs, and common edge cases;
   - `compatibility-necessity` — present `compatibility` is justified by specific environment requirements (no finding if absent);
   - `script-quality` — scripts are self-contained or document dependencies, include helpful error messages, and handle edge cases (no finding if no scripts);
   - `reference-focus` — referenced files are focused and reasonably sized (no finding if no references);
-  - `split-advice` — long `SKILL.md` content should be moved into referenced files (no finding when short).
+  - `split-advice` — long `SKILL.md` content should be moved into referenced files (no finding when short);
+  - `grounding-verification` — body explains how to identify or read inputs, files, schemas, or definitions and how to verify outputs before finishing;
+  - `scope-coherence` — the skill covers one coherent unit of work that is neither too narrow nor too broad;
+  - `trigger-precision` — description states what the skill does and when to use it, is pushy about applicable contexts, and excludes near-miss contexts;
+  - `recovery-gotchas` — skill includes failure/recovery guidance, edge cases, and environment-specific gotchas;
+  - `reference-load-guidance` — referenced files are focused and `SKILL.md` says when or why to load each one.
   License review is excluded.
 - V4.2 The system prompt instructs the model to return only a JSON object with a `findings` array whose items have `rubric_id`, `severity` (`warning` or `info`), `confidence` (`high`, `medium`, or `low`), `evidence` (quoted excerpt or location), and `suggestion`; return `{"findings":[]}` when nothing is wrong; do not invent files; no markdown fences.
 
@@ -428,7 +438,7 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 
 - V6.1 Caching is enabled by default unless `--no-cache` is passed.
 - V6.2 Cache directory: `$XDG_CACHE_HOME/skillcheck/review` when `XDG_CACHE_HOME` is non-empty, else `$HOME/.cache/skillcheck/review` when `HOME` is non-empty; if neither is set, caching is disabled.
-- V6.3 Cache key: SHA-256 hex of `promptVersion + "\n" + model + "\n" + normalizedBaseURL + "\n" + bundleJSON`. Cache file `<cacheDir>/<key>.json` stores normalized `{"findings":[...]}` JSON with mode `0600`.
+- V6.3 Cache key: SHA-256 hex of `promptVersion + "\n" + model + "\n" + normalizedBaseURL + "\n" + bundleJSON`. Prompt version `2` invalidates version-1 cache entries. Cache file `<cacheDir>/<key>.json` stores normalized `{"findings":[...]}` JSON with mode `0600`.
 - V6.4 A cache hit skips the HTTP request and uses the validated cached findings. Missing/corrupt/invalid cache entries are treated as misses and overwritten on success. Cache read/write errors are best-effort and never fail review.
 - V6.5 `--no-cache` skips both cache read and write.
 
@@ -515,6 +525,7 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 - E4.5 When a case has `expected_output` and execution succeeded, run the LLM judge using the judge model (E4.1) and the same endpoint/key/timeout. Judge system prompt instructs the model to compare the actual output to the expected output for the prompt and return only strict JSON `{"passed": true|false, "reason": "...", "evidence": "..."}` with no markdown fences. Judge user message is compact JSON `{"prompt":"...","expected_output":"...","actual_output":"..."}`.
 - E4.6 Judge response must be a JSON object with required boolean `passed`, non-empty string `reason`, and non-empty string `evidence`; unknown extra fields are ignored. Invalid JSON/schema is a case error.
 - E4.7 Eval never reads or writes a cache; every invocation calls the provider for each executed request.
+- E4.8 Provider response `usage` fields (`prompt_tokens`, `completion_tokens`, `total_tokens`) are captured when present; missing or non-numeric usage defaults to zero without failing eval.
 
 ### E5 — Grading and case errors
 
@@ -530,6 +541,7 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
   - execution error: no judge; `passed: false`, `output: ""`, `assertions: []`, `judge: null`, non-empty `error`;
   - judge error: preserve `output` and evaluated `assertions`; `passed: false`, `judge: null`, non-empty `error`.
 - E5.4 All cases are attempted after case errors; cases run in manifest order.
+- E5.5 Each case result records `duration_ms` (non-negative integer milliseconds for case processing, including input loading, bundle preparation, provider calls, and grading) and `usage` (sum of `prompt_tokens`, `completion_tokens`, and `total_tokens` across the case's execution and judge calls; zeros when the provider omits usage). Human output is unchanged.
 
 ### E6 — Eval exit codes
 
@@ -560,16 +572,22 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
               "reason": "matches expected output",
               "evidence": "output contains the expected value"
             },
-            "error": ""
+            "error": "",
+            "duration_ms": 123,
+            "usage": {
+              "prompt_tokens": 100,
+              "completion_tokens": 20,
+              "total_tokens": 120
+            }
           }
         ]
       }
     ]
   }
   ```
-- E7.2 `results`, `cases`, and `assertions` are always arrays (`[]` when empty). `judge` is an object or `null`. `error` is always a string (`""` on success; non-empty on case error).
+- E7.2 `results`, `cases`, and `assertions` are always arrays (`[]` when empty). `judge` is an object or `null`. `error` is always a string (`""` on success; non-empty on case error). `duration_ms` and `usage` are always present on case results; `usage` always has `prompt_tokens`, `completion_tokens`, and `total_tokens` integers.
 - E7.3 Pre-case exit-3 errors (skill prerequisite, manifest, unreadable API key file) print `{"results":[]}` with `--json`; exit-2 usage/config errors print nothing to stdout. No ANSI in JSON; `-q` does not suppress JSON.
-- E7.4 Output is deterministic for identical provider responses and manifest order; no timestamps.
+- E7.4 Result ordering and fields other than `duration_ms` are deterministic for identical provider responses and manifest order; no timestamps. `duration_ms` is measured wall-clock time and may vary between runs.
 
 ### E8 — Eval human output, color, help, and CLI
 
@@ -724,9 +742,13 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 | AC49 | E8 | Eval human output: `eval: ok` / `eval: P/T cases passed` with pass/fail/error lines and reasons; quiet/color behavior; help/root/concise help content and usage errors. |
 | AC50 | E8.6 | `validate`, `lint`, `audit`, and `review` outputs/exit contracts unchanged after eval implementation. |
 
+| AC51 | L2, L4, L6 | Research-guided lint heuristics: `body-missing-grounding`, `body-missing-verification`, `body-missing-recovery`, `reference-missing-load-guidance`; low confidence, deterministic order/evidence, skipped on body-empty, no reference finding without traversed Markdown. |
+| AC52 | V4, V6 | Review prompt version 2 includes all 11 rubric IDs in order (6 existing + 5 new), accepts new rubrics in responses, and invalidates v1 cache entries. |
+| AC53 | E4, E5, E7 | Eval captures provider token usage and per-case `duration_ms`; JSON case results always include both; missing usage defaults to zeros; human output unchanged. |
+
 ## Assumptions
 
-See `clarification-log.md` assumptions A1–A60.
+See `clarification-log.md` assumptions A1–A67.
 
 ## Glossary
 

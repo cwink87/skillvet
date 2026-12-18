@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	reviewPromptVersion  = "1"
+	reviewPromptVersion  = "2"
 	reviewMaxFileBytes   = 64 * 1024
 	reviewMaxTotalBytes  = 256 * 1024
 	reviewDefaultTimeout = 60 * time.Second
@@ -32,6 +32,11 @@ var reviewRubricOrder = []string{
 	"script-quality",
 	"reference-focus",
 	"split-advice",
+	"grounding-verification",
+	"scope-coherence",
+	"trigger-precision",
+	"recovery-gotchas",
+	"reference-load-guidance",
 }
 
 const reviewSystemPrompt = `You are reviewing an Agent Skills directory for authoring quality.
@@ -42,6 +47,11 @@ Evaluate the skill using these rubric IDs:
 - script-quality: scripts are self-contained or document dependencies, include helpful error messages, and handle edge cases (no finding if no scripts).
 - reference-focus: referenced files are focused and reasonably sized (no finding if no references).
 - split-advice: long SKILL.md content should be moved into referenced files (no finding when short).
+- grounding-verification: body explains how to identify or read inputs, files, schemas, or definitions and how to verify outputs before finishing.
+- scope-coherence: the skill covers one coherent unit of work that is neither too narrow nor too broad.
+- trigger-precision: description states what the skill does and when to use it, is pushy about applicable contexts, and excludes near-miss contexts.
+- recovery-gotchas: skill includes failure/recovery guidance, edge cases, and environment-specific gotchas.
+- reference-load-guidance: referenced files are focused and SKILL.md says when or why to load each one.
 
 Report only real issues. Return ONLY a JSON object with a "findings" array:
 {"findings":[{"rubric_id":"...","severity":"warning|info","confidence":"high|medium|low","evidence":"quoted excerpt or location","suggestion":"actionable suggestion"}]}
@@ -426,7 +436,7 @@ func writeReviewCache(cacheDir, key string, findings []ReviewFinding) {
 }
 
 func callReviewProvider(opts ReviewOptions, bundleJSON string) (string, error) {
-	return postChatCompletion(chatOptions{
+	content, _, err := postChatCompletion(chatOptions{
 		BaseURL: opts.BaseURL,
 		APIKey:  opts.APIKey,
 		Timeout: opts.Timeout,
@@ -434,6 +444,7 @@ func callReviewProvider(opts ReviewOptions, bundleJSON string) (string, error) {
 		{Role: "system", Content: reviewSystemPrompt},
 		{Role: "user", Content: bundleJSON},
 	})
+	return content, err
 }
 
 func truncateForError(s string, max int) string {
