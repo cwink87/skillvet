@@ -26,6 +26,10 @@
 | Q22 | Incompleteness | Which corpus checks? | Duplicate skill name, metadata key value conflict, description similarity/duplicate, duplicate trigger phrase. | Answered |
 | Q23 | Ambiguity | Audit exit/strictness contract? | Advisory by default (0 even with findings); `--strict` exits 1 on findings; usage 2; prerequisite/I/O 3. | Answered |
 | Q24 | Ambiguity | Audit output schema? | Dedicated schema `{findings:[{code,message,confidence,evidence,skills:[...]}]}`; human `audit: ok|N finding(s)` plus `warning [code] (confidence): message (evidence; skills: ...)`. | Answered |
+| Q25 | Ambiguity | Review provider/transport? | OpenAI-compatible HTTP endpoint (`--base-url`, `--model`, `--api-key-file`; env fallbacks); no network unless configured. | Answered |
+| Q26 | Ambiguity | Review content scope? | SKILL.md + referenced Markdown + scripts text, capped at 64 KiB/file and 256 KiB total; manifest with sizes; skip binaries. | Answered |
+| Q27 | Ambiguity | Review output/exit contract? | JSON `{results:[{path,findings:[{rubric_id,severity,confidence,evidence,suggestion}]}]}`; human `review: ok|N finding(s)` + `<severity> [rubric_id] (confidence): suggestion (evidence)`; exit 0 advisory, 1 strict findings, 2 usage, 3 input/provider. | Answered |
+| Q28 | Ambiguity | Review caching? | File cache enabled by default under XDG cache, keyed by content hash + prompt version + model + base URL; `--no-cache` disables. | Answered |
 
 ## Assumptions (not asked, made explicit)
 
@@ -65,3 +69,13 @@
 | A32 | Audit prerequisite failures print stderr errors, omit failed skills, continue others, and exit 3 (precedence over strict 1). Field validation errors do not block auditing. | Consistent with lint; keeps validation separate. |
 | A33 | Audit `--strict` is local to `audit` and order-independent after the `audit` subcommand; persistent flags work before/after the subcommand. | Matches lint flag semantics. |
 | A34 | Audit labels in messages use declared non-empty `name` when present, otherwise display path. | Human-readable and deterministic. |
+| A35 | `review` accepts exactly one skill directory path; missing/extra args are usage errors. | Keeps human summary (`review: ok` / `review: N findings`) unambiguous and limits token cost. |
+| A36 | Base URL/model flags override env; API key file overrides env; no Authorization header when no key. | Standard precedence and clig.dev secret handling. |
+| A37 | Missing base URL/model is exit 2; unreadable API key file is exit 3; provider failures are exit 3. | Configuration vs input/provider error mapping. |
+| A38 | Endpoint appends `/chat/completions` unless base URL already ends with it; request temperature 0; default timeout 60s configurable via `--timeout`. | OpenAI-compatible compatibility and reproducibility. |
+| A39 | Bundle caps: 65,536 bytes/file, 262,144 bytes total; UTF-8 rune-boundary truncation; text = valid UTF-8 without NUL; manifest includes all regular files sorted. | Bounded context, deterministic bundle. |
+| A40 | Prompt version `1`; rubric IDs: description-what-when, body-sections, compatibility-necessity, script-quality, reference-focus, split-advice; license excluded. | Matches agreed semantic review scope. |
+| A41 | Response content must be strict JSON object with `findings` array; unknown extra fields ignored; unknown rubric/severity/confidence or empty evidence/suggestion is error. | Validates untrusted model output deterministically. |
+| A42 | Findings dedupe by `(rubric_id,severity,confidence,evidence,suggestion)` and sort by rubric order then evidence, suggestion, severity, confidence. | Deterministic output regardless of model ordering. |
+| A43 | Cache dir `$XDG_CACHE_HOME/skillcheck/review` else `$HOME/.cache/skillcheck/review`; disabled if neither set; key SHA-256 of prompt version/model/normalized base URL/bundle JSON; corrupt entries treated as misses; write errors ignored. | Reproducible, best-effort cache. |
+| A44 | Review human finding lines display the finding severity (`warning` or `info`) as the label; JSON includes severity. | Reflects response schema while matching confirmed warning format. |

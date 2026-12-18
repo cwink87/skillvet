@@ -3,10 +3,13 @@ package cli_test
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cwink/skillcheck/internal/cli"
 )
@@ -705,6 +708,14 @@ func TestR17_README_CoversRequiredTopics(t *testing.T) {
 		"description-similar",
 		"duplicate-trigger-phrase",
 		"audit: ok",
+		"skillcheck review",
+		"--base-url",
+		"--api-key-file",
+		"--no-cache",
+		"SKILLCHECK_LLM_BASE_URL",
+		"description-what-when",
+		"rubric_id",
+		"review: ok",
 		"confidence",
 		"evidence",
 		"Non-goals",
@@ -1350,5 +1361,443 @@ func TestC8_Audit_ValidateLintUnchanged(t *testing.T) {
 	lintRes := run(t, []string{"lint", lintSkill}, nil, false)
 	if lintRes.code != 0 || lintRes.stdout != lintSkill+": ok\n" {
 		t.Fatalf("lint behavior changed: %+v", lintRes)
+	}
+}
+
+// --- V7/V8: review command ---
+
+type cliReviewServer struct {
+	URL        string
+	Calls      int
+	LastHeader http.Header
+	LastPath   string
+	LastModel  string
+	LastTemp   float64
+	LastUser   string
+}
+
+func newCLIReviewServer(t *testing.T, respond func(call int) (int, string)) *cliReviewServer {
+	t.Helper()
+	rs := &cliReviewServer{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rs.Calls++
+		rs.LastHeader = r.Header.Clone()
+		rs.LastPath = r.URL.Path
+		var req struct {
+			Model       string  `json:"model"`
+			Temperature float64 `json:"temperature"`
+			Messages    []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		rs.LastModel = req.Model
+		rs.LastTemp = req.Temperature
+		if len(req.Messages) > 1 {
+			rs.LastUser = req.Messages[1].Content
+		}
+		status, body := respond(rs.Calls)
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	rs.URL = srv.URL
+	return rs
+}
+
+func cliChatEnvelope(content string) string {
+	payload := map[string]any{
+		"choices": []map[string]any{
+			{"message": map[string]any{"content": content}},
+		},
+	}
+	data, _ := json.Marshal(payload)
+	return string(data)
+}
+
+func cliFindingsContent(findings ...map[string]any) string {
+	if findings == nil {
+		findings = []map[string]any{}
+	}
+	data, _ := json.Marshal(map[string]any{"findings": findings})
+	return string(data)
+}
+
+func cliReviewFinding(rubricID, severity, confidence, evidence, suggestion string) map[string]any {
+	return map[string]any{
+		"rubric_id":  rubricID,
+		"severity":   severity,
+		"confidence": confidence,
+		"evidence":   evidence,
+		"suggestion": suggestion,
+	}
+}
+
+func TestV7_Review_ExitCodes(t *testing.T) {
+	skillDir := makeCleanLintSkill(t, "my-skill")
+	oneContent := cliFindingsContent(cliReviewFinding("description-what-when", "warning", "medium", "description: Helps with PDFs.", "Describe what the skill does and when to use it."))
+	findingsServer := newCLIReviewServer(t, func(call int) (int, string) { return http.StatusOK, cliChatEnvelope(oneContent) })
+	cleanServer := newCLIReviewServer(t, func(call int) (int, string) { return http.StatusOK, cliChatEnvelope(cliFindingsContent()) })
+	errorServer := newCLIReviewServer(t, func(call int) (int, string) { return http.StatusInternalServerError, "oops" })
+
+	cases := []struct {
+		name string
+		args []string
+		env  map[string]string
+		want int
+	}{
+		{"findings default advisory", []string{"review", "--base-url", findingsServer.URL, "--model", "m", skillDir}, nil, 0},
+		{"strict findings", []string{"review", "--strict", "--base-url", findingsServer.URL, "--model", "m", skillDir}, nil, 1},
+		{"strict clean", []string{"review", "--strict", "--base-url", cleanServer.URL, "--model", "m", skillDir}, nil, 0},
+		{"missing path", []string{"review", "--base-url", findingsServer.URL, "--model", "m", filepath.Join(t.TempDir(), "missing")}, nil, 3},
+		{"provider failure", []string{"review", "--base-url", errorServer.URL, "--model", "m", skillDir}, nil, 3},
+		{"provider failure beats strict", []string{"review", "--strict", "--base-url", errorServer.URL, "--model", "m", skillDir}, nil, 3},
+		{"missing base url", []string{"review", "--model", "m", skillDir}, nil, 2},
+		{"missing model", []string{"review", "--base-url", findingsServer.URL, skillDir}, nil, 2},
+		{"unreadable api key file", []string{"review", "--base-url", findingsServer.URL, "--model", "m", "--api-key-file", filepath.Join(t.TempDir(), "missing-key"), skillDir}, nil, 3},
+		{"missing args", []string{"review"}, nil, 2},
+		{"extra args", []string{"review", "--base-url", findingsServer.URL, "--model", "m", skillDir, skillDir}, nil, 2},
+		{"unknown flag", []string{"review", "--bogus", skillDir}, nil, 2},
+		{"invalid timeout", []string{"review", "--base-url", findingsServer.URL, "--model", "m", "--timeout", "bogus", skillDir}, nil, 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := run(t, tc.args, tc.env, false)
+			if res.code != tc.want {
+				t.Fatalf("args %v: expected exit %d, got %d (stdout=%q stderr=%q)", tc.args, tc.want, res.code, res.stdout, res.stderr)
+			}
+		})
+	}
+}
+
+func TestV8_Review_HumanOutput_ExactFormat(t *testing.T) {
+	skillDir := makeCleanLintSkill(t, "my-skill")
+	oneContent := cliFindingsContent(cliReviewFinding("description-what-when", "warning", "medium", "description: Helps with PDFs.", "Describe what the skill does and when to use it."))
+	oneServer := newCLIReviewServer(t, func(call int) (int, string) { return http.StatusOK, cliChatEnvelope(oneContent) })
+	cleanServer := newCLIReviewServer(t, func(call int) (int, string) { return http.StatusOK, cliChatEnvelope(cliFindingsContent()) })
+
+	cleanRes := run(t, []string{"review", "--base-url", cleanServer.URL, "--model", "m", skillDir}, nil, false)
+	if cleanRes.code != 0 || cleanRes.stderr != "" || cleanRes.stdout != "review: ok\n" {
+		t.Fatalf("unexpected clean review output: %+v", cleanRes)
+	}
+
+	oneRes := run(t, []string{"review", "--base-url", oneServer.URL, "--model", "m", skillDir}, nil, false)
+	wantOne := "review: 1 finding\n" +
+		"  warning [description-what-when] (medium): Describe what the skill does and when to use it. (description: Helps with PDFs.)\n"
+	if oneRes.stdout != wantOne {
+		t.Fatalf("unexpected one-finding review output:\nwant %q\ngot  %q", wantOne, oneRes.stdout)
+	}
+
+	twoContent := cliFindingsContent(
+		cliReviewFinding("body-sections", "warning", "high", "body: no examples", "Add an example."),
+		cliReviewFinding("description-what-when", "info", "low", "description: short", "Expand description."),
+	)
+	twoServer := newCLIReviewServer(t, func(call int) (int, string) { return http.StatusOK, cliChatEnvelope(twoContent) })
+	twoRes := run(t, []string{"review", "--base-url", twoServer.URL, "--model", "m", skillDir}, nil, false)
+	wantTwo := "review: 2 findings\n" +
+		"  info [description-what-when] (low): Expand description. (description: short)\n" +
+		"  warning [body-sections] (high): Add an example. (body: no examples)\n"
+	if twoRes.stdout != wantTwo {
+		t.Fatalf("unexpected two-finding review output:\nwant %q\ngot  %q", wantTwo, twoRes.stdout)
+	}
+}
+
+func TestV8_Review_JSONOutput_Schema(t *testing.T) {
+	skillDir := makeCleanLintSkill(t, "my-skill")
+	content := cliFindingsContent(cliReviewFinding("description-what-when", "warning", "medium", "evidence text", "suggestion text"))
+	server := newCLIReviewServer(t, func(call int) (int, string) { return http.StatusOK, cliChatEnvelope(content) })
+
+	res := run(t, []string{"review", "--json", "--base-url", server.URL, "--model", "m", skillDir}, nil, false)
+	if res.code != 0 || res.stderr != "" {
+		t.Fatalf("unexpected review JSON result: %+v", res)
+	}
+	if !strings.HasSuffix(res.stdout, "\n") || strings.Contains(res.stdout, "\x1b[") || strings.Contains(res.stdout, "review:") {
+		t.Fatalf("unexpected JSON formatting: %q", res.stdout)
+	}
+	var doc struct {
+		Results []struct {
+			Path     string `json:"path"`
+			Findings []struct {
+				RubricID   string `json:"rubric_id"`
+				Severity   string `json:"severity"`
+				Confidence string `json:"confidence"`
+				Evidence   string `json:"evidence"`
+				Suggestion string `json:"suggestion"`
+			} `json:"findings"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal([]byte(res.stdout), &doc); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, res.stdout)
+	}
+	if len(doc.Results) != 1 || doc.Results[0].Path != skillDir || len(doc.Results[0].Findings) != 1 {
+		t.Fatalf("unexpected JSON results: %+v", doc.Results)
+	}
+	f := doc.Results[0].Findings[0]
+	if f.RubricID != "description-what-when" || f.Severity != "warning" || f.Confidence != "medium" || f.Evidence != "evidence text" || f.Suggestion != "suggestion text" {
+		t.Fatalf("unexpected finding: %+v", f)
+	}
+
+	cleanServer := newCLIReviewServer(t, func(call int) (int, string) { return http.StatusOK, cliChatEnvelope(cliFindingsContent()) })
+	clean := run(t, []string{"review", "--json", "--base-url", cleanServer.URL, "--model", "m", skillDir}, nil, false)
+	if !strings.Contains(clean.stdout, `"findings":[]`) {
+		t.Fatalf("findings must be empty array, got %q", clean.stdout)
+	}
+
+	missing := filepath.Join(t.TempDir(), "missing")
+	failed := run(t, []string{"review", "--json", "--base-url", server.URL, "--model", "m", missing}, nil, false)
+	if failed.code != 3 {
+		t.Fatalf("expected exit 3, got %d", failed.code)
+	}
+	if failed.stdout != "{\"results\":[]}\n" {
+		t.Fatalf("failed JSON review should print empty results, got %q", failed.stdout)
+	}
+	if !strings.Contains(failed.stderr, "error:") {
+		t.Fatalf("expected stderr error, got %q", failed.stderr)
+	}
+}
+
+func TestV8_Review_ConfigAndCache(t *testing.T) {
+	skillDir := makeCleanLintSkill(t, "my-skill")
+	content := cliFindingsContent(cliReviewFinding("description-what-when", "warning", "medium", "e", "s"))
+
+	t.Run("flags override env and api key file wins", func(t *testing.T) {
+		server := newCLIReviewServer(t, func(call int) (int, string) { return http.StatusOK, cliChatEnvelope(content) })
+		keyFile := filepath.Join(t.TempDir(), "key.txt")
+		if err := os.WriteFile(keyFile, []byte("file-key\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		env := map[string]string{
+			"SKILLCHECK_LLM_BASE_URL": "http://127.0.0.1:1",
+			"SKILLCHECK_LLM_MODEL":    "env-model",
+			"SKILLCHECK_LLM_API_KEY":  "env-key",
+		}
+		res := run(t, []string{"review", "--base-url", server.URL, "--model", "flag-model", "--api-key-file", keyFile, skillDir}, env, false)
+		if res.code != 0 {
+			t.Fatalf("expected exit 0, got %d (stderr=%q)", res.code, res.stderr)
+		}
+		if server.LastModel != "flag-model" {
+			t.Fatalf("expected flag model to override env, got %q", server.LastModel)
+		}
+		if got := server.LastHeader.Get("Authorization"); got != "Bearer file-key" {
+			t.Fatalf("expected file key, got %q", got)
+		}
+	})
+
+	t.Run("env fallback", func(t *testing.T) {
+		server := newCLIReviewServer(t, func(call int) (int, string) { return http.StatusOK, cliChatEnvelope(content) })
+		env := map[string]string{
+			"SKILLCHECK_LLM_BASE_URL": server.URL,
+			"SKILLCHECK_LLM_MODEL":    "env-model",
+			"SKILLCHECK_LLM_API_KEY":  "env-key",
+		}
+		res := run(t, []string{"review", skillDir}, env, false)
+		if res.code != 0 {
+			t.Fatalf("expected exit 0, got %d (stderr=%q)", res.code, res.stderr)
+		}
+		if server.LastModel != "env-model" {
+			t.Fatalf("expected env model, got %q", server.LastModel)
+		}
+		if got := server.LastHeader.Get("Authorization"); got != "Bearer env-key" {
+			t.Fatalf("expected env key, got %q", got)
+		}
+	})
+
+	t.Run("cache hit and --no-cache", func(t *testing.T) {
+		server := newCLIReviewServer(t, func(call int) (int, string) { return http.StatusOK, cliChatEnvelope(content) })
+		cacheHome := t.TempDir()
+		env := map[string]string{"XDG_CACHE_HOME": cacheHome}
+		args := []string{"review", "--base-url", server.URL, "--model", "m", skillDir}
+		first := run(t, args, env, false)
+		if first.code != 0 {
+			t.Fatalf("first review failed: %+v", first)
+		}
+		second := run(t, args, env, false)
+		if second.code != 0 || second.stdout != first.stdout {
+			t.Fatalf("second review should use cache: %+v", second)
+		}
+		if server.Calls != 1 {
+			t.Fatalf("cache hit should skip HTTP, got %d calls", server.Calls)
+		}
+		noCache := run(t, append([]string{"review", "--no-cache"}, args[1:]...), env, false)
+		if noCache.code != 0 {
+			t.Fatalf("--no-cache review failed: %+v", noCache)
+		}
+		if server.Calls != 2 {
+			t.Fatalf("--no-cache should call provider, got %d calls", server.Calls)
+		}
+	})
+
+	t.Run("timeout", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(200 * time.Millisecond)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(cliChatEnvelope(content)))
+		}))
+		t.Cleanup(srv.Close)
+		res := run(t, []string{"review", "--base-url", srv.URL, "--model", "m", "--timeout", "20ms", skillDir}, nil, false)
+		if res.code != 3 {
+			t.Fatalf("expected timeout exit 3, got %d (stderr=%q)", res.code, res.stderr)
+		}
+		lower := strings.ToLower(res.stderr)
+		if !strings.Contains(lower, "timeout") && !strings.Contains(lower, "deadline") {
+			t.Fatalf("expected timeout error, got %q", res.stderr)
+		}
+	})
+}
+
+func TestV8_Review_QuietAndColor(t *testing.T) {
+	skillDir := makeCleanLintSkill(t, "my-skill")
+	content := cliFindingsContent(cliReviewFinding("description-what-when", "warning", "medium", "e", "s"))
+	server := newCLIReviewServer(t, func(call int) (int, string) { return http.StatusOK, cliChatEnvelope(content) })
+	cleanServer := newCLIReviewServer(t, func(call int) (int, string) { return http.StatusOK, cliChatEnvelope(cliFindingsContent()) })
+
+	t.Run("quiet suppresses human stdout", func(t *testing.T) {
+		res := run(t, []string{"review", "-q", "--base-url", server.URL, "--model", "m", skillDir}, nil, false)
+		if res.code != 0 || res.stdout != "" || res.stderr != "" {
+			t.Fatalf("unexpected quiet review result: %+v", res)
+		}
+		strict := run(t, []string{"review", "--strict", "-q", "--base-url", server.URL, "--model", "m", skillDir}, nil, false)
+		if strict.code != 1 || strict.stdout != "" {
+			t.Fatalf("unexpected quiet strict review result: %+v", strict)
+		}
+	})
+	t.Run("quiet does not suppress json", func(t *testing.T) {
+		res := run(t, []string{"review", "--json", "-q", "--base-url", cleanServer.URL, "--model", "m", skillDir}, nil, false)
+		if res.code != 0 {
+			t.Fatalf("expected exit 0, got %d", res.code)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal([]byte(res.stdout), &doc); err != nil {
+			t.Fatalf("expected JSON, got %q", res.stdout)
+		}
+	})
+	t.Run("color detection", func(t *testing.T) {
+		forced := run(t, []string{"review", "--base-url", cleanServer.URL, "--model", "m", skillDir}, map[string]string{"FORCE_COLOR": "1"}, false)
+		if !strings.Contains(forced.stdout, "\x1b[") {
+			t.Fatalf("FORCE_COLOR should enable review color: %q", forced.stdout)
+		}
+		noColor := run(t, []string{"review", "--base-url", cleanServer.URL, "--model", "m", skillDir}, map[string]string{"FORCE_COLOR": "1", "NO_COLOR": "1"}, false)
+		if strings.Contains(noColor.stdout, "\x1b[") {
+			t.Fatalf("NO_COLOR must disable review color: %q", noColor.stdout)
+		}
+		flag := run(t, []string{"review", "--no-color", "--base-url", cleanServer.URL, "--model", "m", skillDir}, map[string]string{"FORCE_COLOR": "1"}, false)
+		if strings.Contains(flag.stdout, "\x1b[") {
+			t.Fatalf("--no-color must disable review color: %q", flag.stdout)
+		}
+		jsonColor := run(t, []string{"review", "--json", "--base-url", cleanServer.URL, "--model", "m", skillDir}, map[string]string{"FORCE_COLOR": "1"}, true)
+		if strings.Contains(jsonColor.stdout, "\x1b[") {
+			t.Fatalf("review JSON must never contain ANSI: %q", jsonColor.stdout)
+		}
+	})
+}
+
+func TestV8_Review_Help(t *testing.T) {
+	for _, args := range [][]string{{"review", "--help"}, {"review", "-h"}, {"help", "review"}} {
+		res := run(t, args, nil, false)
+		if res.code != 0 {
+			t.Fatalf("args %v: expected exit 0, got %d", args, res.code)
+		}
+		if res.stderr != "" {
+			t.Fatalf("args %v: expected empty stderr, got %q", args, res.stderr)
+		}
+		for _, want := range []string{
+			"Usage:",
+			"skillcheck review <path>",
+			"Examples:",
+			"--base-url",
+			"--model",
+			"--api-key-file",
+			"--timeout",
+			"--no-cache",
+			"--strict",
+			"--json",
+			"--quiet",
+			"--no-color",
+			"--help",
+			"SKILLCHECK_LLM_BASE_URL",
+			"Exit codes",
+			"https://github.com/cwink/skillcheck",
+		} {
+			if !strings.Contains(res.stdout, want) {
+				t.Fatalf("args %v: review help missing %q:\n%s", args, want, res.stdout)
+			}
+		}
+	}
+	rootHelp := run(t, []string{"--help"}, nil, false)
+	if !strings.Contains(rootHelp.stdout, "review") {
+		t.Fatalf("root help should list review command:\n%s", rootHelp.stdout)
+	}
+	concise := run(t, nil, nil, false)
+	if !strings.Contains(concise.stdout, "skillcheck review <path>") {
+		t.Fatalf("concise help should list review usage:\n%s", concise.stdout)
+	}
+	missingHelp := run(t, []string{"review", "/definitely/missing", "--help"}, nil, false)
+	if missingHelp.code != 0 || missingHelp.stderr != "" || !strings.Contains(missingHelp.stdout, "Usage:") {
+		t.Fatalf("review --help must ignore other args: %+v", missingHelp)
+	}
+}
+
+func TestV8_Review_MissingAndExtraArgsUsage(t *testing.T) {
+	skillDir := makeCleanLintSkill(t, "my-skill")
+	for _, args := range [][]string{{"review"}, {"review", skillDir, skillDir}} {
+		res := run(t, args, nil, false)
+		if res.code != 2 {
+			t.Fatalf("args %v: expected exit 2, got %d", args, res.code)
+		}
+		if res.stdout != "" {
+			t.Fatalf("args %v: expected empty stdout, got %q", args, res.stdout)
+		}
+		for _, want := range []string{"error:", "exactly one", "Usage:", "skillcheck review <path>", "skillcheck review --help"} {
+			if !strings.Contains(res.stderr, want) {
+				t.Fatalf("args %v: stderr missing %q: %q", args, want, res.stderr)
+			}
+		}
+	}
+}
+
+func TestV8_Review_FlagsOrderIndependent(t *testing.T) {
+	skillDir := makeCleanLintSkill(t, "my-skill")
+	content := cliFindingsContent(cliReviewFinding("description-what-when", "warning", "medium", "e", "s"))
+	server := newCLIReviewServer(t, func(call int) (int, string) { return http.StatusOK, cliChatEnvelope(content) })
+	cleanServer := newCLIReviewServer(t, func(call int) (int, string) { return http.StatusOK, cliChatEnvelope(cliFindingsContent()) })
+
+	for _, args := range [][]string{
+		{"review", "--strict", "--base-url", server.URL, "--model", "m", skillDir},
+		{"review", "--base-url", server.URL, skillDir, "--model", "m", "--strict"},
+	} {
+		res := run(t, args, nil, false)
+		if res.code != 1 {
+			t.Fatalf("args %v: expected exit 1, got %d", args, res.code)
+		}
+	}
+
+	before := run(t, []string{"--json", "review", "--base-url", cleanServer.URL, "--model", "m", skillDir}, nil, false)
+	after := run(t, []string{"review", "--json", "--base-url", cleanServer.URL, "--model", "m", skillDir}, nil, false)
+	for name, res := range map[string]runResult{"before": before, "after": after} {
+		if res.code != 0 {
+			t.Fatalf("%s: expected exit 0, got %d (stderr=%q)", name, res.code, res.stderr)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal([]byte(res.stdout), &doc); err != nil {
+			t.Fatalf("%s: expected JSON, got %q", name, res.stdout)
+		}
+	}
+}
+
+func TestV8_Review_OtherCommandsUnchanged(t *testing.T) {
+	clean := auditNoFindingsFixture(t)
+	validateRes := run(t, []string{"validate", clean[0]}, nil, false)
+	if validateRes.code != 0 || validateRes.stdout != clean[0]+": valid\n" {
+		t.Fatalf("validate behavior changed: %+v", validateRes)
+	}
+	lintSkill := makeCleanLintSkill(t, "lint-clean")
+	lintRes := run(t, []string{"lint", lintSkill}, nil, false)
+	if lintRes.code != 0 || lintRes.stdout != lintSkill+": ok\n" {
+		t.Fatalf("lint behavior changed: %+v", lintRes)
+	}
+	auditRes := run(t, append([]string{"audit"}, clean...), nil, false)
+	if auditRes.code != 0 || auditRes.stdout != "audit: ok\n" {
+		t.Fatalf("audit behavior changed: %+v", auditRes)
 	}
 }

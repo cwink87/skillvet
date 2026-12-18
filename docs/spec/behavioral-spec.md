@@ -1,6 +1,6 @@
 # Behavioral Specification — skillcheck
 
-**Scope:** `skillcheck` validates Agent Skills directories against the complete `agentskills.io` specification (hard requirements = errors; selected recommendations = warnings), provides a separate advisory heuristic lint layer via `skillcheck lint`, provides corpus-level checks via `skillcheck audit`, and exposes a clig.dev-compliant CLI.
+**Scope:** `skillcheck` validates Agent Skills directories against the complete `agentskills.io` specification (hard requirements = errors; selected recommendations = warnings), provides a separate advisory heuristic lint layer via `skillcheck lint`, provides corpus-level checks via `skillcheck audit`, provides opt-in LLM-assisted rubric review via `skillcheck review`, and exposes a clig.dev-compliant CLI.
 
 **Non-goals:** subjective skill-quality evaluation, LLM/network review, auto-fix, license linting, network access, recursive skill discovery, stdin input, direct `SKILL.md` file arguments, interactive prompts, progress UI.
 
@@ -373,6 +373,106 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 - C8.6 Help/version never audit files. `skillcheck help audit`, `skillcheck audit --help`, and `-h` show audit help including usage, examples, flags (`--strict`, `--json`, `-q/--quiet`, `--no-color`, `-h/--help`), exit codes, and support URL.
 - C8.7 Root help/concise help list the `audit` command. Missing audit paths print an error and concise audit usage to stderr, stdout empty, exit `2`. Unknown commands/flags follow R13 behavior.
 
+## LLM review layer (`skillcheck review`)
+
+`skillcheck review <path>` is an opt-in LLM-assisted rubric review. It is separate from `validate`, `lint`, and `audit`, which remain unchanged. No network access occurs unless the user invokes `review` with a configured provider.
+
+### V1 — Inputs and prerequisites
+
+- V1.1 `review` accepts exactly one positional skill directory path. Missing or extra arguments are usage errors (exit `2`).
+- V1.2 The path must exist, be a directory, contain a readable `SKILL.md`, and have parseable frontmatter framing/YAML mapping (same parser as `validate`). Field-level validation errors do not block review.
+- V1.3 A prerequisite or provider failure prints `error: <message>` to stderr, omits the result, and exits `3` (precedence over `--strict` exit `1`). With `--json`, stdout is `{"results":[]}` plus newline; human stdout is empty.
+- V1.4 No other command performs network calls; `review` is opt-in.
+
+### V2 — Provider configuration and request
+
+- V2.1 Provider is an OpenAI-compatible HTTP chat completions endpoint.
+- V2.2 Base URL and model come from flags `--base-url` / `--model`, falling back to env vars `SKILLCHECK_LLM_BASE_URL` / `SKILLCHECK_LLM_MODEL`. Flags override env.
+- V2.3 API key comes from `--api-key-file` (trimmed file content) if provided, otherwise env `SKILLCHECK_LLM_API_KEY`. If neither is set, no `Authorization` header is sent. Secrets are never accepted as flags.
+- V2.4 Missing base URL or model is a configuration/usage error: stderr message with guidance, stdout empty, exit `2`. Unreadable `--api-key-file` is an input/I/O error: stderr message, exit `3`.
+- V2.5 Endpoint: trim trailing `/` from base URL; if it ends with `/chat/completions`, use as-is, otherwise append `/chat/completions`. `POST` JSON body: `{"model":"...","temperature":0,"messages":[{"role":"system","content":"..."},{"role":"user","content":"..."}]}`. `Authorization: Bearer <key>` when key is non-empty; `Content-Type: application/json`.
+- V2.6 `--timeout` duration defaults to `60s`; non-positive or invalid duration is a usage error (exit `2`). The HTTP request uses this timeout.
+- V2.7 Provider failures (network error, timeout, non-2xx HTTP status, invalid JSON envelope, missing `choices[0].message.content`, invalid content JSON/schema) are reported to stderr and exit `3`.
+
+### V3 — Review content bundle
+
+- V3.1 Build a file manifest of all regular files under the skill root recursively, sorted by skill-root-relative slash path. Each manifest entry has `path`, `size` (original bytes), `kind` (`skill-md`, `script`, `markdown`, or `other`), `included`, and `truncated`.
+- V3.2 Content is included, in order, for:
+  1. `SKILL.md` (always first; kind `skill-md`);
+  2. referenced Markdown files reachable from `SKILL.md` using R10.3–R10.4 extraction/traversal rules (depth-first document order, each once, cycles stop, non-Markdown skipped; kind `markdown`);
+  3. regular files under `scripts/` recursively, sorted by relative path (kind `script`), when they are text.
+  Text means valid UTF-8 with no NUL byte; non-text script files are omitted from content but remain in the manifest (`included: false`). Duplicate paths are included once.
+- V3.3 Per-file content cap: 65,536 bytes; total included content cap: 262,144 bytes across files in V3.2 order. Truncate on a UTF-8 rune boundary. A partially included file has `included: true`, `truncated: true`; a file skipped because the total budget is exhausted has `included: false`, `truncated: false`.
+- V3.4 User message content is the compact JSON of `{"manifest":[...],"files":[{"path":"...","content":"..."}]}`. The bundle does not include the absolute skill path.
+
+### V4 — Rubrics and prompt
+
+- V4.1 System prompt version is `1` and defines these rubric IDs:
+  - `description-what-when` — description explains what the skill does, when to use it, and includes relevant keywords;
+  - `body-sections` — body has step-by-step instructions, examples of inputs/outputs, and common edge cases;
+  - `compatibility-necessity` — present `compatibility` is justified by specific environment requirements (no finding if absent);
+  - `script-quality` — scripts are self-contained or document dependencies, include helpful error messages, and handle edge cases (no finding if no scripts);
+  - `reference-focus` — referenced files are focused and reasonably sized (no finding if no references);
+  - `split-advice` — long `SKILL.md` content should be moved into referenced files (no finding when short).
+  License review is excluded.
+- V4.2 The system prompt instructs the model to return only a JSON object with a `findings` array whose items have `rubric_id`, `severity` (`warning` or `info`), `confidence` (`high`, `medium`, or `low`), `evidence` (quoted excerpt or location), and `suggestion`; return `{"findings":[]}` when nothing is wrong; do not invent files; no markdown fences.
+
+### V5 — Response validation and findings
+
+- V5.1 Model response content must parse as a JSON object containing a `findings` array (missing or null `findings` is an error). Unknown extra fields are ignored.
+- V5.2 Every finding must have a known `rubric_id` (V4.1), `severity` in `warning|info`, `confidence` in `high|medium|low`, and non-empty `evidence` and `suggestion`. Any violation is a provider/schema error (exit `3`).
+- V5.3 Findings are deduplicated by `(rubric_id, severity, confidence, evidence, suggestion)` and sorted by rubric ID order from V4.1, then evidence, suggestion, severity, confidence lexicographically.
+- V5.4 `{"findings":[]}` is valid and yields a result with no findings.
+
+### V6 — Caching
+
+- V6.1 Caching is enabled by default unless `--no-cache` is passed.
+- V6.2 Cache directory: `$XDG_CACHE_HOME/skillcheck/review` when `XDG_CACHE_HOME` is non-empty, else `$HOME/.cache/skillcheck/review` when `HOME` is non-empty; if neither is set, caching is disabled.
+- V6.3 Cache key: SHA-256 hex of `promptVersion + "\n" + model + "\n" + normalizedBaseURL + "\n" + bundleJSON`. Cache file `<cacheDir>/<key>.json` stores normalized `{"findings":[...]}` JSON with mode `0600`.
+- V6.4 A cache hit skips the HTTP request and uses the validated cached findings. Missing/corrupt/invalid cache entries are treated as misses and overwritten on success. Cache read/write errors are best-effort and never fail review.
+- V6.5 `--no-cache` skips both cache read and write.
+
+### V7 — Review exit codes
+
+- `0`: review ran successfully (findings allowed) without `--strict`.
+- `1`: `--strict` was passed and at least one finding was emitted.
+- `2`: usage/configuration error (missing/extra paths, unknown flag, missing base URL/model, invalid timeout).
+- `3`: prerequisite/input/provider error (V1.3, V2.4, V2.7); takes precedence over `--strict` exit `1`.
+- Help and version requests exit `0`.
+
+### V8 — Review CLI and output
+
+- V8.1 Command: `skillcheck review <path>`; flags: `--strict`, `--base-url`, `--model`, `--api-key-file`, `--timeout`, `--no-cache` (review-local), `--json`, `-q/--quiet`, `--no-color`, `-h/--help`. Local flags and the path are order-independent after the `review` subcommand; persistent flags work before/after the subcommand.
+- V8.2 Human output:
+  - no findings: `review: ok`;
+  - one finding: `review: 1 finding`;
+  - multiple findings: `review: N findings`;
+  - each finding: `  <severity> [<rubric_id>] (<confidence>): <suggestion> (<evidence>)`.
+- V8.3 `--json` writes exactly one JSON object plus newline to stdout:
+  ```json
+  {
+    "results": [
+      {
+        "path": "my-skill",
+        "findings": [
+          {
+            "rubric_id": "description-what-when",
+            "severity": "warning",
+            "confidence": "medium",
+            "evidence": "description: Helps with PDFs.",
+            "suggestion": "Describe what the skill does and when to use it."
+          }
+        ]
+      }
+    ]
+  }
+  ```
+  `results` and `findings` are always arrays (`[]` when empty). No human output or ANSI in JSON. With `-q`, JSON is still printed.
+- V8.4 `-q/--quiet` suppresses human-readable stdout output; exit codes and stderr errors remain.
+- V8.5 Color applies only to human review labels (`ok`, severity labels) under the same color-enable rules as R14.5; JSON/help/version are never colored.
+- V8.6 Help/version never call the provider. `skillcheck help review`, `skillcheck review --help`, and `-h` show review help including usage, examples, flags (`--strict`, `--base-url`, `--model`, `--api-key-file`, `--timeout`, `--no-cache`, `--json`, `-q/--quiet`, `--no-color`, `-h/--help`), env vars, exit codes, and support URL.
+- V8.7 Root help/concise help list the `review` command. Missing/extra review paths print an error and concise review usage to stderr, stdout empty, exit `2`. Unknown commands/flags follow R13 behavior.
+
 ## Behavioral obligations
 
 ### Constraints
@@ -477,10 +577,16 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 | AC33 | C5 | Description tokenization/stopwords, duplicate detection, Jaccard 0.6 boundary, minimum 3 tokens, labels/ordering. |
 | AC34 | C6 | Trigger phrase extraction markers/sentence bounds/min 2 tokens, shared phrase grouping/sorting. |
 | AC35 | C7, C8 | Audit CLI: advisory default 0, `--strict` 1, usage 2, input failure 3 precedence; human/JSON output exact; help; flags order-independent; quiet/color; validate/lint unchanged. |
+| AC36 | V1 | Review prerequisites: one path, parseable skill, field errors tolerated, input/provider errors stderr + exit 3 precedence, no network on other commands. |
+| AC37 | V2 | Provider config flags/env precedence, API key file/env/no header, endpoint normalization, request JSON shape/temperature/headers, timeout, config errors exit 2/3. |
+| AC38 | V3 | Bundle manifest all files sorted with size/kind/included/truncated; content order SKILL.md/referenced MD/scripts; text detection; 64 KiB/file and 256 KiB total caps/rune boundary. |
+| AC39 | V4, V5 | Prompt contains rubric IDs/schema; response validation accepts valid findings, rejects missing/invalid fields/unknown rubric; dedupe/sort; empty findings valid. |
+| AC40 | V6 | Cache default dir/key, hit skips HTTP, corrupt treated miss, --no-cache disables, write errors ignored. |
+| AC41 | V7, V8 | Review CLI: advisory 0, strict 1, usage/config 2, input/provider 3 precedence; human/JSON schema exact; quiet/color; help; flags order-independent; missing/extra args usage; validate/lint/audit unchanged. |
 
 ## Assumptions
 
-See `clarification-log.md` assumptions A1–A34.
+See `clarification-log.md` assumptions A1–A44.
 
 ## Glossary
 
@@ -508,3 +614,6 @@ See `clarification-log.md` assumptions A1–A34.
 - **Audit finding:** An advisory corpus result with `code`, `message`, `confidence`, `evidence`, and `skills` (involved display paths).
 - **Token set / Jaccard:** Lowercased non-stopword tokens; similarity `|intersection| / |union|`.
 - **Trigger phrase:** Normalized text after a trigger marker (`when`, `whenever`, `use when`, `use for`, etc.) up to sentence punctuation.
+- **Review finding:** LLM rubric result with `rubric_id`, `severity` (`warning|info`), `confidence`, `evidence`, and `suggestion`.
+- **Review bundle:** Manifest plus capped UTF-8 content of `SKILL.md`, referenced Markdown, and script text files sent to the provider.
+- **Review cache:** XDG cache of validated provider findings keyed by prompt version, model, normalized base URL, and bundle JSON.

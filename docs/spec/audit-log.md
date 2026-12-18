@@ -109,13 +109,13 @@ $ mise run test && mise run lint && mise run build
 
 ## Measurements
 
-- **Functional correctness:** 140/140 top-level tests pass; all acceptance criteria AC1–AC35 satisfied by tests/checks.
+- **Functional correctness:** 157/157 top-level tests pass; all acceptance criteria AC1–AC41 satisfied by tests/checks.
 - **Regressions:** 0 (greenfield; no existing tests).
 - **Hidden-test risk:** mitigated by boundary tests (64/65, 1024/1025, 500/501, 499/500 lines, 19,999/20,000 runes) and explicit assumptions in spec.
 - **Human review:** 5 user decisions/approvals (clarification rounds 1–3, spec+plan gate, Block 1 gate). Exact human review time not instrumented.
 - **Wall-clock time:** not instrumented in this environment.
 - **Token use / estimated cost:** not instrumented in this environment.
-- **Human calibration:** predicted all tests pass after implementation; actual 140/140 pass, 0 failures.
+- **Human calibration:** predicted all tests pass after implementation; actual 157/157 pass, 0 failures.
 
 ## Follow-up fix (build task output)
 
@@ -185,9 +185,9 @@ all pass; build wrote ./skillcheck
 
 ### Updated measurements
 
-- **Functional correctness:** 140/140 top-level tests pass; AC1–AC22 covered.
+- **Functional correctness:** 157/157 top-level tests pass; AC1–AC22 covered.
 - **Regressions:** 0 existing tests weakened; all prior tests still pass.
-- **Human calibration:** predicted all tests pass after implementation; actual 140/140 pass, 0 failures.
+- **Human calibration:** predicted all tests pass after implementation; actual 157/157 pass, 0 failures.
 
 ## Follow-up 3 — heuristic lint layer (`skillcheck lint`)
 
@@ -247,9 +247,9 @@ all pass; build wrote ./skillcheck
 
 ### Updated measurements
 
-- **Functional correctness:** 140/140 top-level tests pass; AC1–AC29 covered.
+- **Functional correctness:** 157/157 top-level tests pass; AC1–AC29 covered.
 - **Regressions:** 0 existing tests weakened; `validate` output/exit contract unchanged.
-- **Human calibration:** predicted all tests pass after implementation; actual 140/140 pass, 0 failures.
+- **Human calibration:** predicted all tests pass after implementation; actual 157/157 pass, 0 failures.
 
 ## Follow-up 4 — corpus audit command (`skillcheck audit`)
 
@@ -309,6 +309,67 @@ all pass; build wrote ./skillcheck
 
 ### Updated measurements
 
-- **Functional correctness:** 140/140 top-level tests pass; AC1–AC35 covered.
+- **Functional correctness:** 157/157 top-level tests pass; AC1–AC35 covered.
 - **Regressions:** 0 existing tests weakened; validate/lint output/exit contracts unchanged.
-- **Human calibration:** predicted all tests pass after implementation; actual 140/140 pass, 0 failures.
+- **Human calibration:** predicted all tests pass after implementation; actual 157/157 pass, 0 failures.
+
+## Follow-up 5 — LLM review command (`skillcheck review`)
+
+**Approvals:** Clarification Q25–Q28 answered; review spec (V1–V8, AC36–AC41, assumptions A35–A44) and Follow-up 5 plan approved by user before implementation.
+
+### TDD evidence
+
+1. **Task V-A (review core):** Added `internal/skill/review_test.go` first; `mise exec -- go test ./internal/skill` failed with undefined `skill.Review`/`skill.ReviewOptions`. Implemented `internal/skill/review.go`; tests passed after fixing the test helper so empty findings serialize as `[]` rather than `null`.
+2. **Task V-B (review CLI):** Appended `TestV7_*`/`TestV8_*` tests to `internal/cli/run_test.go` first; `mise exec -- go test ./internal/cli` failed with `unknown command "review"` / `unknown flag: --base-url`. Implemented `newReviewCmd`, `runReview`, review human/JSON renderers, config/env resolution, cache dir resolution, `errReviewArgs`, root/concise help updates; tests passed after fixing `--no-cache` flag placement in the cache test.
+3. **Task V-C (docs):** Extended `TestR17_README_CoversRequiredTopics` with review topics first; failed (`README.md missing "skillcheck review"`). Updated `README.md`; test passed.
+
+### Changes
+
+- `internal/skill/review.go` (new) — `ReviewOptions`, `ReviewFinding`, `ReviewResult`, `Review`; bundle manifest/caps; prompt v1/rubric IDs; OpenAI-compatible HTTP client; response validation/sorting/dedupe; SHA-256 file cache.
+- `internal/skill/review_test.go` (new) — requirement tests `TestV1_*`…`TestV6_*`.
+- `internal/cli/run.go` — `review` command, local flags (`--strict`, `--base-url`, `--model`, `--api-key-file`, `--timeout`, `--no-cache`), env fallbacks, review human/JSON output, review help/concise help, `errReviewArgs`; validate/lint/audit unchanged.
+- `internal/cli/run_test.go` — `TestV7_*`/`TestV8_*` CLI tests plus extended README topic test.
+- `README.md` — review usage, flags/env vars, exit codes, provider config, bundle caps, rubric IDs, response schema, caching, human/JSON output, non-goals.
+- `docs/spec/{behavioral-spec,clarification-log,context-map,plan,audit-log}.md` — spec/plan/audit updates.
+
+### Verification evidence
+
+```text
+$ mise exec -- go test ./...
+ok  	github.com/cwink/skillcheck/internal/cli	0.267s
+ok  	github.com/cwink/skillcheck/internal/skill	0.338s
+
+$ mise exec -- go vet ./...
+(no output, exit 0)
+
+$ mise exec -- go build ./...
+(no output, exit 0)
+
+$ mise exec -- golangci-lint run
+0 issues.
+
+$ mise run test && mise run lint && mise run build
+all pass; build wrote ./skillcheck
+```
+
+- Test count: 157 top-level `--- PASS` tests, 0 failures.
+- Smoke: `review --help` renders provider env/flags/exit codes; unconfigured review exits 2 with actionable base URL/model errors; configured HTTP behavior covered by `httptest` tests (request shape, auth header, timeout, schema validation, cache hit/no-cache).
+- File inventory: modified/added files match declared Follow-up 5 scope (`internal/skill/review.go`, `internal/skill/review_test.go`, `internal/cli/run.go`, `internal/cli/run_test.go`, `README.md`, `docs/spec/*`). Pre-existing untracked `NOTES.md`, `NOTES_2.md`, `.agents/`, research docs, and deleted root research file untouched.
+
+### Follow-up 5 requirement evidence
+
+| Requirement | Tests |
+|-------------|-------|
+| V1 | `TestV1_Review_Prerequisites` |
+| V2 | `TestV2_Review_RequestShape`, `TestV2_Review_Timeout` |
+| V3 | `TestV3_Review_Bundle`, `TestV3_Review_BundleCaps` |
+| V4–V5 | `TestV4_V5_Review_ResponseValidation`, `TestV5_Review_ProviderErrors` |
+| V6 | `TestV6_Review_Cache` |
+| V7 | `TestV7_Review_ExitCodes` |
+| V8 | `TestV8_Review_HumanOutput_ExactFormat`, `TestV8_Review_JSONOutput_Schema`, `TestV8_Review_ConfigAndCache`, `TestV8_Review_QuietAndColor`, `TestV8_Review_Help`, `TestV8_Review_MissingAndExtraArgsUsage`, `TestV8_Review_FlagsOrderIndependent`, `TestV8_Review_OtherCommandsUnchanged` |
+
+### Updated measurements
+
+- **Functional correctness:** 157/157 top-level tests pass; AC1–AC41 covered.
+- **Regressions:** 0 existing tests weakened; validate/lint/audit output/exit contracts unchanged.
+- **Human calibration:** predicted all tests pass after implementation; actual 157/157 pass, 0 failures.

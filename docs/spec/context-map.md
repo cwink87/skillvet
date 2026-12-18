@@ -44,8 +44,10 @@
 | `internal/skill/lint_test.go` | requirement tests `TestL*_*` | Fail-to-pass acceptance tests for lint heuristics and prerequisites | AC23–AC28 |
 | `internal/skill/audit.go` | `Audit(paths []string) AuditResult`, `AuditFinding`, `AuditInputError` | Separate corpus audit layer: path dedupe, duplicate name, metadata conflict, description duplicate/similarity, trigger phrase overlap | C1–C6 |
 | `internal/skill/audit_test.go` | requirement tests `TestC*_*` | Fail-to-pass acceptance tests for corpus audit checks | AC30–AC34 |
+| `internal/skill/review.go` | `Review(path string, opts ReviewOptions) ReviewResult`, `ReviewFinding` | Opt-in LLM review: bundle builder, prompt/rubric, OpenAI-compatible HTTP client, response validation, cache | V1–V6 |
+| `internal/skill/review_test.go` | requirement tests `TestV*_*` | Fail-to-pass acceptance tests for bundle/request/response/cache/provider | AC36–AC40 |
 | `internal/cli/run.go` | `Run(args []string, opts Options) int` | Command dispatch, help/version, flags, human/JSON output, color/quiet, exit-code aggregation; add `lint` command and dedicated lint renderers | R11–R15, L7–L8 |
-| `internal/cli/run_test.go` | requirement tests `TestR11_*`…`TestR15_*`, `TestL*_*`, `TestC*_*` | Fail-to-pass acceptance tests for CLI behavior (validate/lint unchanged + audit command) | AC12–AC18, AC29, AC35 |
+| `internal/cli/run_test.go` | requirement tests `TestR11_*`…`TestR15_*`, `TestL*_*`, `TestC*_*`, `TestV*_*` | Fail-to-pass acceptance tests for CLI behavior (validate/lint/audit unchanged + review command) | AC12–AC18, AC29, AC35, AC41 |
 | `cmd/skillcheck/main.go` | `main` | Wire `os.Args`, stdout/stderr, env, TTY detection into `cli.Run` | R13, R14 |
 | `README.md` | docs | Usage, exit codes, output contracts, rule/warning codes, non-goals | R17 |
 

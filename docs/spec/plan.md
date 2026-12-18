@@ -385,3 +385,58 @@
 - `mise exec -- golangci-lint run`
 - `mise run test && mise run lint && mise run build`
 - `git status --porcelain`
+
+---
+
+## Follow-up 5 — LLM review command (`skillcheck review`)
+
+**Scope:** add an opt-in LLM-assisted rubric review command using an OpenAI-compatible HTTP endpoint. `validate`, `lint`, and `audit` remain unchanged. No network calls unless `review` is invoked with configured provider. Exactly one skill directory path.
+
+**Declared file scope:**
+- `internal/skill/review.go` (new)
+- `internal/skill/review_test.go` (new)
+- `internal/cli/run.go`
+- `internal/cli/run_test.go`
+- `README.md`
+- `docs/spec/{behavioral-spec,clarification-log,context-map,plan,audit-log}.md`
+
+### Task V-A — Review core: bundle, prompt, provider, response validation, cache (V1–V6)
+
+**Tests first (`internal/skill/review_test.go`, must fail before implementation):**
+- `TestV1_Review_Prerequisites`: missing/unparseable path errors; field validation errors do not block; success path with fake HTTP server.
+- `TestV2_Review_RequestShape`: POST path `/chat/completions`, endpoint normalization (base URL with/without trailing slash and with `/chat/completions`), model, temperature 0, two messages, Authorization Bearer when key set and absent otherwise, system prompt contains rubric IDs/schema.
+- `TestV2_Review_Timeout`: slow server with short timeout returns error.
+- `TestV3_Review_Bundle`: manifest lists all files sorted with size/kind/included/truncated; included order SKILL.md, referenced Markdown DFS, scripts sorted; binary/non-UTF8 scripts omitted from content; caps 64 KiB/file and 256 KiB total with rune-boundary truncation; bundle excludes absolute skill path.
+- `TestV4_V5_Review_ResponseValidation`: valid findings accepted/sorted/deduped; empty findings valid; missing/null findings array, invalid JSON, unknown rubric, invalid severity/confidence, empty evidence/suggestion rejected.
+- `TestV5_Review_ProviderErrors`: non-2xx, malformed envelope, empty choices, missing content, malformed content JSON -> error.
+- `TestV6_Review_Cache`: first call hits server, second same input/model/baseURL hits cache (no server call); different model/content misses; corrupt cache treated as miss; `NoCache` skips read/write; cache dir absent disables cache; write failure ignored.
+
+**Implementation:** `internal/skill/review.go` with `ReviewOptions`, `ReviewFinding`, `ReviewResult`, `Review`; bundle builder using shared parser/reference/script helpers; prompt constants; OpenAI-compatible HTTP client; response schema validation; normalized sorting/dedupe; SHA-256 file cache.
+
+### Task V-B — Review CLI and output (V7–V8)
+
+**Tests first (`internal/cli/run_test.go`, must fail before implementation):**
+- `TestV7_Review_ExitCodes`: advisory 0 with findings; `--strict` 1 with findings; `--strict` 0 clean; prerequisite failure 3; provider failure 3; input/provider beats strict 1; missing base URL/model 2; unreadable API key file 3; missing args/extra args/unknown flag/invalid timeout 2.
+- `TestV8_Review_HumanOutput_ExactFormat`: `review: ok`, `review: 1 finding`, `review: N findings`, `  warning [rubric_id] (confidence): suggestion (evidence)`, info severity label.
+- `TestV8_Review_JSONOutput_Schema`: `{results:[{path,findings:[{rubric_id,severity,confidence,evidence,suggestion}]}]}`, arrays, no ANSI, one line; failed path prints `{"results":[]}`.
+- `TestV8_Review_ConfigAndCache`: flags vs env fallback precedence; API key file vs env; `--no-cache`; XDG_CACHE_HOME cache hit avoids second HTTP call; `--timeout`.
+- `TestV8_Review_QuietAndColor`: `-q` suppresses human stdout but not JSON; color detection.
+- `TestV8_Review_Help`: `review --help`, `review -h`, `help review`, root/concise help list `review`; content includes flags/env vars/exit codes/URL; help ignores other args.
+- `TestV8_Review_MissingAndExtraArgsUsage`: stderr error + review usage, exit 2.
+- `TestV8_Review_FlagsOrderIndependent`: `review --strict path`, `review path --strict`; persistent flags before/after subcommand.
+- `TestV8_Review_OtherCommandsUnchanged`: validate/lint/audit outputs unchanged.
+
+**Implementation:** add `newReviewCmd`, `runReview`, review human/JSON renderers, `errMissingReviewPaths`/extra-args usage, config resolution, cache dir resolution, root/concise help updates.
+
+### Task V-C — Docs and verification
+
+- Update `README.md` with `review` usage, flags/env vars, exit codes, human/JSON schema, rubric IDs, bundle caps, response schema, caching, non-goals/security.
+- Update `docs/spec/audit-log.md` with approvals, TDD evidence, inventory, verification, measurements.
+
+**Verification commands:**
+- `mise exec -- go test ./...`
+- `mise exec -- go vet ./...`
+- `mise exec -- go build ./...`
+- `mise exec -- golangci-lint run`
+- `mise run test && mise run lint && mise run build`
+- `git status --porcelain`

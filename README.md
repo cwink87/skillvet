@@ -8,7 +8,8 @@ Hard specification requirements are reported as **errors** and fail validation. 
 objective recommendations are reported as **warnings** and never fail validation.
 `skillcheck lint` is a separate advisory heuristic layer for softer authoring guidance;
 it never changes `validate` output or exit codes. `skillcheck audit` adds corpus-level
-checks across multiple explicit skill directories.
+checks across multiple explicit skill directories. `skillcheck review` adds an opt-in
+LLM-assisted rubric review using an OpenAI-compatible HTTP endpoint.
 
 ## Tooling (mise)
 
@@ -52,10 +53,14 @@ skillcheck lint --json ./my-skill
 skillcheck audit ./skill-a ./skill-b
 skillcheck audit --strict ./skill-a ./skill-b
 skillcheck audit --json ./skill-a ./skill-b
+skillcheck review --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+skillcheck review --strict --base-url https://api.example.com/v1 --model review-model ./my-skill
+skillcheck review --json --base-url http://localhost:11434/v1 --model llama3 ./my-skill
 skillcheck --help
 skillcheck validate --help
 skillcheck lint --help
 skillcheck audit --help
+skillcheck review --help
 skillcheck --version
 ```
 
@@ -63,7 +68,8 @@ Each positional path must be a skill directory containing a `SKILL.md` file. Pat
 processed in argument order. There is no recursive discovery, no stdin input, and no
 direct `SKILL.md` file-path argument. `validate` checks spec compliance; `lint` requires
 a parseable `SKILL.md` and emits advisory heuristic findings; `audit` compares multiple
-explicit skill directories (duplicate paths deduped by cleaned absolute path).
+explicit skill directories (duplicate paths deduped by cleaned absolute path); `review`
+requires exactly one skill directory and only calls the network when configured.
 
 ### Flags
 
@@ -72,13 +78,20 @@ explicit skill directories (duplicate paths deduped by cleaned absolute path).
 | `--json` | Print one machine-readable JSON document to stdout (disables human output and color). |
 | `-q`, `--quiet` | Suppress all human-readable stdout output; exit code and stderr usage errors remain. Does not suppress `--json`. |
 | `--no-color` | Disable color output. |
-| `--strict` | Lint/audit only: exit `1` when any lint/audit finding is emitted. |
-| `-h`, `--help` | Show help. Works on the root command, `validate`, and `lint`, and ignores other arguments. |
+| `--strict` | Lint/audit/review only: exit `1` when any finding is emitted. |
+| `--base-url` | Review only: OpenAI-compatible provider base URL (env `SKILLCHECK_LLM_BASE_URL`). |
+| `--model` | Review only: provider model name (env `SKILLCHECK_LLM_MODEL`). |
+| `--api-key-file` | Review only: file containing the provider API key (env fallback `SKILLCHECK_LLM_API_KEY`; secrets are not accepted as flags). |
+| `--timeout` | Review only: provider request timeout (default `60s`). |
+| `--no-cache` | Review only: disable the review response cache. |
+| `-h`, `--help` | Show help. Works on the root command and subcommands, and ignores other arguments. |
 | `--version` | Print `skillcheck 0.1.0` and exit `0` (root flag). |
 
 Persistent flags (`--json`, `-q/--quiet`, `--no-color`) are order-independent relative
 to the subcommand and positional arguments. `--strict` and positional arguments are
-order-independent after the `lint` or `audit` subcommand. `--` terminates flag parsing.
+order-independent after the `lint`, `audit`, or `review` subcommand. Review local flags
+(`--strict`, `--base-url`, `--model`, `--api-key-file`, `--timeout`, `--no-cache`) and
+the path are order-independent after `review`. `--` terminates flag parsing.
 
 Color is enabled only when all of the following hold: `--no-color` is absent,
 `NO_COLOR` is unset/empty, `FORCE_COLOR` is unset/empty/`0` **or** stdout is a TTY
@@ -112,6 +125,15 @@ with `TERM != dumb`. JSON output is never colored. Help/version output is never 
 | `1` | `--strict` was passed and at least one finding was emitted. |
 | `2` | Usage error (unknown command/flag, missing path argument). |
 | `3` | One or more prerequisite/I/O failures, taking precedence over `--strict` exit `1`. |
+
+### `review`
+
+| Code | Meaning |
+|------|---------|
+| `0` | Review ran successfully; findings are allowed without `--strict`. |
+| `1` | `--strict` was passed and at least one finding was emitted. |
+| `2` | Usage/configuration error (missing/extra paths, unknown flag, missing base URL/model, invalid timeout). |
+| `3` | Prerequisite/input/provider error (missing path, unparseable skill, unreadable API key file, network/HTTP/schema failure), taking precedence over `--strict` exit `1`. |
 
 Help and version requests exit `0`. `skillcheck` with no arguments prints concise help
 to stdout and exits `2`.
@@ -438,21 +460,128 @@ Description stopwords: `a, an, and, are, as, at, be, by, can, do, does, for, fro
 into, is, it, of, on, or, should, skill, skills, that, the, this, to, use, used, user,
 users, using, when, whenever, will, with, you, your`.
 
+## Review output
+
+`skillcheck review <path>` accepts exactly one skill directory. It is opt-in: no network
+call is made unless base URL and model are configured. `validate`, `lint`, and `audit`
+never call the network.
+
+### Provider configuration
+
+- Base URL/model: `--base-url`/`--model` flags override `SKILLCHECK_LLM_BASE_URL`/
+  `SKILLCHECK_LLM_MODEL`.
+- API key: `--api-key-file` (trimmed file content) overrides `SKILLCHECK_LLM_API_KEY`;
+  if neither is set, no `Authorization` header is sent. Secrets are never flags.
+- Endpoint: trailing `/` is trimmed; `/chat/completions` is appended unless the base
+  URL already ends with it.
+- Request: `POST` JSON `{model, temperature: 0, messages: [system, user]}` with
+  `Content-Type: application/json` and optional `Authorization: Bearer <key>`.
+- Timeout: `--timeout` (default `60s`; must be positive).
+
+### Review bundle
+
+A manifest lists all regular files under the skill root (sorted by relative slash path)
+with `path`, `size`, `kind` (`skill-md`, `script`, `markdown`, `other`), `included`, and
+`truncated`. Content is included in order:
+
+1. `SKILL.md`;
+2. referenced Markdown files reachable from `SKILL.md` (depth-first document order,
+   each once, cycles stop, non-Markdown skipped);
+3. text files under `scripts/` recursively, sorted by relative path.
+
+Text means valid UTF-8 with no NUL byte; non-text scripts remain in the manifest but
+are omitted from content. Caps: 65,536 bytes per file and 262,144 bytes total,
+truncated on a UTF-8 rune boundary. The user message is compact JSON
+`{"manifest":[...],"files":[{"path","content"}]}` and excludes the absolute skill path.
+
+### Rubrics
+
+Prompt version `1` defines these rubric IDs:
+
+| Rubric ID | Focus |
+|-----------|-------|
+| `description-what-when` | Description explains what the skill does, when to use it, and includes relevant keywords. |
+| `body-sections` | Body has step-by-step instructions, examples of inputs/outputs, and common edge cases. |
+| `compatibility-necessity` | Present `compatibility` is justified by specific environment requirements (no finding if absent). |
+| `script-quality` | Scripts are self-contained or document dependencies, include helpful errors, and handle edge cases (no finding if no scripts). |
+| `reference-focus` | Referenced files are focused and reasonably sized (no finding if no references). |
+| `split-advice` | Long `SKILL.md` content should move into referenced files (no finding when short). |
+
+License review is excluded.
+
+The model must return only JSON:
+`{"findings":[{"rubric_id","severity","confidence","evidence","suggestion"}]}`.
+`severity` is `warning` or `info`; `confidence` is `high`, `medium`, or `low`;
+`evidence` and `suggestion` must be non-empty; unknown rubric/enum values or a missing/null
+`findings` array are errors. Findings are deduplicated and sorted by rubric order, then
+evidence, suggestion, severity, confidence.
+
+### Review caching
+
+Caching is enabled by default. Cache directory is
+`$XDG_CACHE_HOME/skillcheck/review` or `$HOME/.cache/skillcheck/review` (disabled if
+neither env var is set). Key is SHA-256 of prompt version, model, normalized base URL,
+and bundle JSON; cache files are `<key>.json` with mode `0600`. Cache hits skip HTTP;
+corrupt/invalid entries are treated as misses; cache read/write errors are ignored.
+`--no-cache` disables reads and writes.
+
+### Review human output
+
+```text
+review: ok
+```
+
+```text
+review: 1 finding
+  warning [description-what-when] (medium): Describe what the skill does and when to use it. (description: Helps with PDFs.)
+```
+
+- Header: `review: ok`, `review: 1 finding`, or `review: N findings`.
+- Each finding: `  <severity> [<rubric_id>] (<confidence>): <suggestion> (<evidence>)`.
+- `-q`/`--quiet` suppresses human stdout; exit codes and stderr errors remain.
+
+### Review JSON output (`--json`)
+
+Exactly one JSON object followed by a newline:
+
+```json
+{
+  "results": [
+    {
+      "path": "my-skill",
+      "findings": [
+        {
+          "rubric_id": "description-what-when",
+          "severity": "warning",
+          "confidence": "medium",
+          "evidence": "description: Helps with PDFs.",
+          "suggestion": "Describe what the skill does and when to use it."
+        }
+      ]
+    }
+  ]
+}
+```
+
+`results` and `findings` are always arrays (`[]` when empty). Failed reviews print
+`{"results":[]}` with `--json`, an error to stderr, and exit `3`. JSON is never colored
+and is unaffected by `-q`.
+
 ## Non-goals
 
 - Judging skill effectiveness or subjective description quality beyond the spec,
-  heuristic lint checks, and lexical corpus checks.
-- LLM/network review, embeddings, auto-fixing skills, remote registries, web docs.
+  heuristic lint checks, lexical corpus checks, and the review rubric.
+- Other LLM/embedding features, auto-fixing skills, remote registries, web docs.
 - License linting/validation (only `license-type` validation exists).
 - Recursive skill discovery, stdin validation, or direct `SKILL.md` file arguments.
 - Interactive prompts, progress UI, or a pager.
-- Subjective recommendations not covered by heuristics: whether `compatibility` is
-  necessary, whether reference content is truly focused, and script semantic quality.
+- Authoring-quality judgment beyond deterministic checks and the fixed review rubric;
+  human review remains authoritative.
 - UTF-8 BOM stripping, NFKC normalization, or metadata value coercion.
 
 ## Development
 
 Tests are requirement-driven (TDD): test names reference requirement/acceptance IDs and
-assert observable behavior at the validator/lint/audit/CLI boundaries. See `docs/spec/` for the
+assert observable behavior at the validator/lint/audit/review/CLI boundaries. See `docs/spec/` for the
 intent brief, clarification log, behavioral specification, context map, implementation
 plan, and audit log.
