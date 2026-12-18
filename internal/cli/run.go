@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -35,8 +36,9 @@ func (e *exitError) Error() string {
 }
 
 var (
-	errMissingPaths     = errors.New("at least one skill directory path is required")
-	errMissingLintPaths = errors.New("at least one skill directory path is required")
+	errMissingPaths      = errors.New("at least one skill directory path is required")
+	errMissingLintPaths  = errors.New("at least one skill directory path is required")
+	errMissingAuditPaths = errors.New("at least one skill directory path is required")
 )
 
 // Run executes the CLI with the given arguments and returns the process exit code.
@@ -79,6 +81,13 @@ func Run(args []string, opts Options) int {
 		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck lint --help' for more information.")
 		return 2
 	}
+	if errors.Is(err, errMissingAuditPaths) {
+		_, _ = fmt.Fprintln(opts.Stderr, "error: at least one skill directory path is required")
+		_, _ = fmt.Fprintln(opts.Stderr, "Usage:")
+		_, _ = fmt.Fprintln(opts.Stderr, "  skillcheck audit <path>...")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck audit --help' for more information.")
+		return 2
+	}
 	_, _ = fmt.Fprintf(opts.Stderr, "error: %v\n", err)
 	return 2
 }
@@ -86,17 +95,19 @@ func Run(args []string, opts Options) int {
 func newRoot(opts *Options) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "skillcheck",
-		Short: "Validate and lint Agent Skills directories against the agentskills.io specification",
-		Long: `Validate and lint Agent Skills directories against the agentskills.io specification.
+		Short: "Validate, lint, and audit Agent Skills directories against the agentskills.io specification",
+		Long: `Validate, lint, and audit Agent Skills directories against the agentskills.io specification.
 
 Validate checks required SKILL.md frontmatter, naming rules, optional fields, and
 selected recommendations (warnings). Lint runs separate advisory heuristic checks.
+Audit compares multiple skills for corpus-level hygiene issues.
 Reports are written to stdout; usage errors to stderr.
 
 Documentation and issues: ` + docsURL,
 		Example: `  skillcheck validate ./my-skill
   skillcheck validate --json ./skill-a ./skill-b
-  skillcheck lint --strict ./my-skill`,
+  skillcheck lint --strict ./my-skill
+  skillcheck audit ./skills-a ./skills-b`,
 		Version:                    Version,
 		SilenceErrors:              true,
 		SilenceUsage:               true,
@@ -124,7 +135,7 @@ Documentation and issues: ` + docsURL,
 	root.PersistentFlags().Bool("json", false, "Output machine-readable JSON")
 	root.PersistentFlags().BoolP("quiet", "q", false, "Suppress human-readable stdout output")
 	root.PersistentFlags().Bool("no-color", false, "Disable color output")
-	root.AddCommand(newValidateCmd(opts), newLintCmd(opts))
+	root.AddCommand(newValidateCmd(opts), newLintCmd(opts), newAuditCmd(opts))
 	return root
 }
 
@@ -200,6 +211,66 @@ Documentation and issues: ` + docsURL,
 	}
 	cmd.Flags().Bool("strict", false, "Exit 1 if any lint finding is emitted")
 	return cmd
+}
+
+func newAuditCmd(opts *Options) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "audit <path>...",
+		Short: "Run corpus checks across multiple skill directories",
+		Long: `Run corpus-level hygiene checks across multiple Agent Skills directories.
+
+Audit findings are advisory heuristics and are separate from validation and lint.
+Each PATH must be a skill directory containing a parseable SKILL.md file.
+
+Exit codes:
+  0  audit ran successfully (findings allowed)
+  1  --strict was passed and at least one finding was emitted
+  2  usage error
+  3  input/I/O error (path missing, not a directory, SKILL.md missing or unparseable)
+
+Documentation and issues: ` + docsURL,
+		Example: `  skillcheck audit ./skills-a ./skills-b
+  skillcheck audit --strict ./skills-a ./skills-b
+  skillcheck audit --json ./skills-a ./skills-b`,
+		SilenceErrors: true,
+		SilenceUsage:  true,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return errMissingAuditPaths
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			jsonOut, _ := cmd.Flags().GetBool("json")
+			quiet, _ := cmd.Flags().GetBool("quiet")
+			noColor, _ := cmd.Flags().GetBool("no-color")
+			strict, _ := cmd.Flags().GetBool("strict")
+			return runAudit(args, opts, jsonOut, quiet, noColor, strict)
+		},
+	}
+	cmd.Flags().Bool("strict", false, "Exit 1 if any audit finding is emitted")
+	return cmd
+}
+
+func runAudit(paths []string, opts *Options, jsonOut, quiet, noColor, strict bool) error {
+	res := skill.Audit(paths)
+	for _, inputErr := range res.InputErrors {
+		_, _ = fmt.Fprintf(opts.Stderr, "error: %s\n", inputErr.Message)
+	}
+
+	if jsonOut {
+		writeAuditJSON(opts.Stdout, res.Findings)
+	} else if !quiet {
+		writeAuditHuman(opts.Stdout, res.Findings, colorEnabled(opts, noColor))
+	}
+
+	if len(res.InputErrors) > 0 {
+		return &exitError{code: 3}
+	}
+	if strict && len(res.Findings) > 0 {
+		return &exitError{code: 1}
+	}
+	return nil
 }
 
 func runLint(paths []string, opts *Options, jsonOut, quiet, noColor, strict bool) error {
@@ -325,6 +396,61 @@ type lintJSONDocument struct {
 	Results []lintJSONResult `json:"results"`
 }
 
+type auditJSONFinding struct {
+	Code       string   `json:"code"`
+	Message    string   `json:"message"`
+	Confidence string   `json:"confidence"`
+	Evidence   string   `json:"evidence"`
+	Skills     []string `json:"skills"`
+}
+
+type auditJSONDocument struct {
+	Findings []auditJSONFinding `json:"findings"`
+}
+
+func writeAuditJSON(w io.Writer, findings []skill.AuditFinding) {
+	doc := auditJSONDocument{Findings: make([]auditJSONFinding, 0, len(findings))}
+	for _, f := range findings {
+		skills := make([]string, len(f.Skills))
+		copy(skills, f.Skills)
+		doc.Findings = append(doc.Findings, auditJSONFinding{
+			Code:       f.Code,
+			Message:    f.Message,
+			Confidence: f.Confidence,
+			Evidence:   f.Evidence,
+			Skills:     skills,
+		})
+	}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		return
+	}
+	_, _ = fmt.Fprintln(w, string(data))
+}
+
+func writeAuditHuman(w io.Writer, findings []skill.AuditFinding, color bool) {
+	if len(findings) == 0 {
+		label := "ok"
+		if color {
+			label = "\x1b[32mok\x1b[0m"
+		}
+		_, _ = fmt.Fprintf(w, "audit: %s\n", label)
+		return
+	}
+	noun := "findings"
+	if len(findings) == 1 {
+		noun = "finding"
+	}
+	_, _ = fmt.Fprintf(w, "audit: %d %s\n", len(findings), noun)
+	for _, f := range findings {
+		label := "warning"
+		if color {
+			label = "\x1b[33mwarning\x1b[0m"
+		}
+		_, _ = fmt.Fprintf(w, "  %s [%s] (%s): %s (%s; skills: %s)\n", label, f.Code, f.Confidence, f.Message, f.Evidence, strings.Join(f.Skills, ", "))
+	}
+}
+
 func writeLintJSON(w io.Writer, results []skill.LintResult) {
 	doc := lintJSONDocument{Results: make([]lintJSONResult, 0, len(results))}
 	for _, res := range results {
@@ -421,21 +547,23 @@ func writeHuman(w io.Writer, results []skill.Result, color bool) {
 }
 
 func printConciseHelp(w io.Writer) {
-	_, _ = fmt.Fprint(w, `skillcheck validates and lints Agent Skills directories against the agentskills.io specification.
+	_, _ = fmt.Fprint(w, `skillcheck validates, lints, and audits Agent Skills directories against the agentskills.io specification.
 
 Usage:
   skillcheck validate <path>...
   skillcheck lint <path>...
+  skillcheck audit <path>...
 
 Examples:
   skillcheck validate ./my-skill
   skillcheck lint --strict ./my-skill
+  skillcheck audit ./skill-a ./skill-b
 
 Flags:
   --json        Output machine-readable JSON
   -q, --quiet   Suppress human-readable stdout output
   --no-color    Disable color output
-  --strict      Exit 1 if lint findings (lint only)
+  --strict      Exit 1 if lint/audit findings (lint, audit only)
   -h, --help    Show help
   --version     Show version
 

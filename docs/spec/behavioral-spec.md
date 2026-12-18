@@ -1,6 +1,6 @@
 # Behavioral Specification — skillcheck
 
-**Scope:** `skillcheck` validates Agent Skills directories against the complete `agentskills.io` specification (hard requirements = errors; selected recommendations = warnings), provides a separate advisory heuristic lint layer via `skillcheck lint`, and exposes a clig.dev-compliant CLI.
+**Scope:** `skillcheck` validates Agent Skills directories against the complete `agentskills.io` specification (hard requirements = errors; selected recommendations = warnings), provides a separate advisory heuristic lint layer via `skillcheck lint`, provides corpus-level checks via `skillcheck audit`, and exposes a clig.dev-compliant CLI.
 
 **Non-goals:** subjective skill-quality evaluation, LLM/network review, auto-fix, license linting, network access, recursive skill discovery, stdin input, direct `SKILL.md` file arguments, interactive prompts, progress UI.
 
@@ -292,6 +292,87 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 - L8.6 Help/version never lint files. `skillcheck help lint`, `skillcheck lint --help`, and `-h` show lint help including usage, examples, flags (`--strict`, `--json`, `-q/--quiet`, `--no-color`, `-h/--help`), exit codes, and support URL.
 - L8.7 Root help/concise help list the `lint` command. Unknown commands/flags follow the same clig.dev error behavior as R13.
 
+## Corpus audit layer (`skillcheck audit`)
+
+`skillcheck audit` compares multiple skill directories for corpus-level hygiene issues. It is separate from `validate` and `lint`; `validate` and `lint` behavior/output/exit codes are unchanged.
+
+### C1 — Inputs and prerequisites
+
+- C1.1 `skillcheck audit` accepts one or more positional skill directory paths (no recursive discovery, no direct `SKILL.md` file arguments).
+- C1.2 Deduplicate paths by cleaned absolute path, keeping the first supplied path as the display label. Input order does not affect finding order.
+- C1.3 Each skill must exist, be a directory, contain a readable `SKILL.md`, and have parseable frontmatter framing/YAML mapping (same parser as `validate`). Field-level validation errors do not block auditing.
+- C1.4 A prerequisite failure prints `error: <message>` to stderr, omits that skill from analysis, continues other paths, and causes exit `3`. Usage errors exit `2`.
+- C1.5 Skills are analyzed in ascending order of cleaned absolute path; each finding's `skills` array contains the display paths sorted by cleaned absolute path.
+
+### C2 — Audit finding model
+
+- C2.1 Every finding has a stable kebab-case `code`, non-empty `message`, `confidence` (`high`, `medium`, or `low`), non-empty `evidence`, and non-empty `skills` array of involved display paths.
+- C2.2 Findings are advisory warnings only; there are no audit errors.
+- C2.3 Findings are ordered by check group: `duplicate-name`, `metadata-key-conflict`, `description-duplicate`, `description-similar`, `duplicate-trigger-phrase`; within a group deterministically by name/key/pair/phrase as specified below.
+- C2.4 Duplicate findings with the same `(code, evidence, skills)` are emitted once.
+
+### C3 — Duplicate skill name
+
+- C3.1 Consider skills whose `name` is a present non-empty string (skip missing/non-string/empty names).
+- C3.2 If two or more skills declare the same exact `name`, emit one `duplicate-name` finding per name, confidence `high`.
+- C3.3 Message: `skill name "<name>" is declared by <N> skills`. Evidence: `name: "<name>"`. `skills`: all skills declaring that name, sorted. Findings sorted by name.
+
+### C4 — Metadata key value conflict
+
+- C4.1 Consider only `metadata` mappings with string keys and string values; skip non-mapping metadata and non-string entries (validation owns those errors).
+- C4.2 For each metadata key, collect distinct string values across skills that declare the key. If a key has more than one distinct value across skills, emit one `metadata-key-conflict` finding per key, confidence `low`.
+- C4.3 Message: `metadata key "<key>" has conflicting values across <N> skills`. Evidence: `metadata.<key>: "<value1>", "<value2>"` with distinct values sorted lexicographically. `skills`: all skills declaring the key with a string value, sorted. Findings sorted by metadata key. Identical values across skills do not warn.
+
+### C5 — Description duplicate and similarity
+
+- C5.1 Tokenization for descriptions: lowercase; split on any non-ASCII-alphanumeric character; drop stopwords (`a, an, and, are, as, at, be, by, can, do, does, for, from, in, into, is, it, of, on, or, should, skill, skills, that, the, this, to, use, used, user, users, using, when, whenever, will, with, you, your`); keep order-independent token set.
+- C5.2 Consider skills with a present string description whose token set is non-empty; skip absent/non-string/empty descriptions.
+- C5.3 `description-duplicate`: two skills have identical non-empty token sets → one finding per pair, confidence `high`. Message: `descriptions of "<labelA>" and "<labelB>" are duplicates`. Evidence: `normalized description: "<tokens joined by space>"` (truncated to 80 code points + `...`). `skills`: [pathA, pathB].
+- C5.4 `description-similar`: for each pair with both token sets having at least 3 tokens, not already a duplicate, and Jaccard similarity `|intersection| / |union| >= 0.6` → one finding per pair, confidence `medium`. Message: `descriptions of "<labelA>" and "<labelB>" are similar (Jaccard <score>)` with score formatted `%.2f`. Evidence: `jaccard=<score>`. `skills`: [pathA, pathB].
+- C5.5 `<label>` is the skill's declared non-empty `name` if present, otherwise its display path. Pair findings are ordered by first skill path, then second skill path; `description-duplicate` findings precede `description-similar` findings.
+
+### C6 — Duplicate trigger phrase
+
+- C6.1 Extract trigger phrases from each present string description using case-insensitive marker regex `\b(use this skill when|use when|whenever|when|use this skill for|use for|use to)\b`: for each marker occurrence, take the text after the marker up to the next `.`, `!`, `?`, `;`, or newline (or end). Tokenize with C5.1 stopwords; if the normalized phrase has at least 2 tokens, record the phrase (joined by single spaces) for that skill. Deduplicate phrases per skill.
+- C6.2 If two or more skills share the same normalized trigger phrase, emit one `duplicate-trigger-phrase` finding per phrase, confidence `medium`.
+- C6.3 Message: `trigger phrase "<phrase>" is shared by <N> skills`. Evidence: `trigger phrase: "<phrase>"`. `skills`: all skills with that phrase, sorted. Findings sorted by phrase.
+
+### C7 — Audit exit codes
+
+- `0`: audit ran successfully (findings allowed) without `--strict`.
+- `1`: `--strict` was passed and at least one finding was emitted.
+- `2`: usage error (unknown flag/command, missing path argument, invalid invocation).
+- `3`: one or more prerequisite/I/O failures (C1.4); takes precedence over `--strict` exit `1`.
+- Help and version requests exit `0`.
+
+### C8 — Audit CLI and output
+
+- C8.1 Command: `skillcheck audit <path>...`; flags: `--strict` (audit-local), `--json`, `-q/--quiet`, `--no-color`, `-h/--help`. `--strict` and positional args are order-independent after the `audit` subcommand.
+- C8.2 Human output:
+  - no findings: `audit: ok`;
+  - one finding: `audit: 1 finding`;
+  - multiple findings: `audit: N findings`;
+  - each finding: `  warning [<code>] (<confidence>): <message> (<evidence>; skills: <comma-separated skills>)`.
+- C8.3 `--json` writes exactly one JSON object plus newline to stdout:
+  ```json
+  {
+    "findings": [
+      {
+        "code": "duplicate-name",
+        "message": "...",
+        "confidence": "high",
+        "evidence": "name: \"pdf-tools\"",
+        "skills": ["path/a", "path/b"]
+      }
+    ]
+  }
+  ```
+  `findings` and `skills` are always arrays (`[]` when empty). No human output or ANSI in JSON. With `-q`, JSON is still printed.
+- C8.4 `-q/--quiet` suppresses human-readable stdout output; exit codes and stderr errors remain.
+- C8.5 Color applies only to human audit labels (`ok`, `warning`) under the same color-enable rules as R14.5; JSON/help/version are never colored.
+- C8.6 Help/version never audit files. `skillcheck help audit`, `skillcheck audit --help`, and `-h` show audit help including usage, examples, flags (`--strict`, `--json`, `-q/--quiet`, `--no-color`, `-h/--help`), exit codes, and support URL.
+- C8.7 Root help/concise help list the `audit` command. Missing audit paths print an error and concise audit usage to stderr, stdout empty, exit `2`. Unknown commands/flags follow R13 behavior.
+
 ## Behavioral obligations
 
 ### Constraints
@@ -299,6 +380,8 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 - File-reference existence checks never stat paths outside the skill root (absolute and escaping targets are warned without stat).
 - Only existing local Markdown files inside the skill root are read for nested reference traversal; non-Markdown targets are never parsed.
 - ASCII-only skill names; exact directory-name match; no normalization.
+- Corpus audit uses only deterministic lexical analysis of parsed names, metadata, and descriptions; no embeddings or LLM calls.
+- `validate`, `lint`, and `audit` are independent commands; audit findings never alter validate/lint output or exit codes.
 - Hard spec requirements are errors; selected recommendations are warnings; warnings never fail validation.
 
 ### Invariants
@@ -321,6 +404,9 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 - Must not traverse non-Markdown referenced files.
 - Must not infinitely recurse on reference cycles or re-emit referenced-file size warnings for diamond references.
 - Must not accept empty or whitespace-only `allowed-tools` when the field is present.
+- Must not treat audit findings as failures without `--strict`.
+- Must not recursively discover skills in `audit`; each positional path is one skill directory.
+- Must not use embeddings/LLM/network for description similarity or trigger extraction.
 
 ### Edge cases
 - Empty body allowed; empty frontmatter is `frontmatter-not-mapping`; unclosed frontmatter; CRLF; duplicate YAML keys; frontmatter containing `---` only as delimiter.
@@ -385,10 +471,16 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 | AC27 | L5 | Script heuristics: executable bit, shebang, shell error handling, usage; sorted files; known extensions; non-shell skip for L5.3; unreadable/missing scripts dir behavior. |
 | AC28 | L6 | Reference focus: referenced Markdown files with/without headings, >8 top-level sections boundary, nested traversal, non-Markdown skipped, cycles/diamonds safe. |
 | AC29 | L7, L8 | Lint CLI: `--strict` exit 1 on findings, default exit 0, input failure exit 3 precedence; help content; flags order-independent after lint; quiet/color/JSON behavior; validate unchanged. |
+| AC30 | C1, C2 | Audit prerequisites, path dedupe, field-error tolerance, deterministic finding ordering/schema, multi-path continuation. |
+| AC31 | C3 | Duplicate name grouping, exact match, confidence/evidence/skills, missing/non-string/empty name skipped. |
+| AC32 | C4 | Metadata conflict detection across skills, identical values ignored, non-string entries skipped, sorted values/skills. |
+| AC33 | C5 | Description tokenization/stopwords, duplicate detection, Jaccard 0.6 boundary, minimum 3 tokens, labels/ordering. |
+| AC34 | C6 | Trigger phrase extraction markers/sentence bounds/min 2 tokens, shared phrase grouping/sorting. |
+| AC35 | C7, C8 | Audit CLI: advisory default 0, `--strict` 1, usage 2, input failure 3 precedence; human/JSON output exact; help; flags order-independent; quiet/color; validate/lint unchanged. |
 
 ## Assumptions
 
-See `clarification-log.md` assumptions A1–A26.
+See `clarification-log.md` assumptions A1–A34.
 
 ## Glossary
 
@@ -412,3 +504,7 @@ See `clarification-log.md` assumptions A1–A26.
 - **Lint finding:** An advisory heuristic result with `code`, `message`, `confidence` (`high|medium|low`), and `evidence`; never a validation error.
 - **Confidence:** Heuristic strength: `high` for mechanically strong checks (e.g. executable bit), `medium` for pattern-based checks, `low` for weak heuristics.
 - **Evidence:** Deterministic context string: quoted/truncated description, body marker, or skill-root-relative path.
+- **Corpus audit:** Cross-skill checks over multiple skill directories (`skillcheck audit`).
+- **Audit finding:** An advisory corpus result with `code`, `message`, `confidence`, `evidence`, and `skills` (involved display paths).
+- **Token set / Jaccard:** Lowercased non-stopword tokens; similarity `|intersection| / |union|`.
+- **Trigger phrase:** Normalized text after a trigger marker (`when`, `whenever`, `use when`, `use for`, etc.) up to sentence punctuation.

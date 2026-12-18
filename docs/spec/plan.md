@@ -331,3 +331,57 @@
 - `mise exec -- golangci-lint run`
 - `mise run test && mise run lint && mise run build`
 - `git status --porcelain`
+
+---
+
+## Follow-up 4 — corpus audit command (`skillcheck audit`)
+
+**Scope:** add a separate corpus-level audit command comparing multiple skill directories. `validate` and `lint` remain unchanged. Discovery is explicit skill directories only; no recursion. Checks: duplicate skill name, metadata key value conflicts, description duplicate/similarity, duplicate trigger phrases.
+
+**Declared file scope:**
+- `internal/skill/audit.go` (new)
+- `internal/skill/audit_test.go` (new)
+- `internal/cli/run.go`
+- `internal/cli/run_test.go`
+- `README.md`
+- `docs/spec/{behavioral-spec,clarification-log,context-map,plan,audit-log}.md`
+
+### Task C-A — Audit core checks (C1–C6)
+
+**Tests first (`internal/skill/audit_test.go`, must fail before implementation):**
+- `TestC1_Audit_PrerequisitesAndDedupe`: missing/unparseable path errors; field errors do not block; duplicate path deduped; deterministic analysis order; skills sorted.
+- `TestC2_Audit_FindingModelAndOrdering`: non-empty code/message/confidence/evidence/skills; group ordering; dedupe.
+- `TestC3_Audit_DuplicateName`: two/three skills same name -> one finding with sorted skills; missing/non-string/empty names skipped; different names no finding.
+- `TestC4_Audit_MetadataConflict`: differing values warn with sorted values/skills; identical values no warning; non-string entries skipped; sorted keys.
+- `TestC5_Audit_DescriptionDuplicate`: identical normalized token sets -> high-confidence duplicate; punctuation/case/stopword normalization; empty/non-string skipped; pair ordering.
+- `TestC5_Audit_DescriptionSimilar`: Jaccard 0.6 boundary (below/at/above), min 3 tokens, duplicate pairs not also similar, labels fallback to path, pair ordering.
+- `TestC6_Audit_TriggerPhrase`: markers `when`/`whenever`/`use when`/`use for`/`use to`/`use this skill when/for`; sentence punctuation bounds; >=2 non-stopword tokens; shared phrase grouping/sorting; dedupe per skill; missing phrase no finding.
+
+**Implementation:** `internal/skill/audit.go` with `Audit(paths []string) AuditResult`, `AuditFinding{Code, Message, Confidence, Evidence, Skills}`, `AuditInputError{Message}`; shared parse/frontmatter helpers; deterministic lexical tokenization/Jaccard/trigger extraction.
+
+### Task C-B — Audit CLI and output (C7–C8)
+
+**Tests first (`internal/cli/run_test.go`, must fail before implementation):**
+- `TestC7_Audit_ExitCodes`: advisory 0 with findings; `--strict` 1 with findings; `--strict` 0 no findings; prerequisite failure 3; 3 beats strict 1; usage 2.
+- `TestC8_Audit_HumanOutput_ExactFormat`: `audit: ok`, `audit: 1 finding`, `audit: N findings`, indented warning line with code/confidence/message/evidence/skills.
+- `TestC8_Audit_JSONOutput_Schema`: dedicated `{findings:[{code,message,confidence,evidence,skills:[...]}]}`, arrays, no ANSI, one line + newline; failed paths omitted.
+- `TestC8_Audit_QuietAndColor`: `-q` suppresses human stdout but not JSON; color detection.
+- `TestC8_Audit_Help`: `audit --help`, `audit -h`, `help audit`, root/concise help list `audit`; content includes flags/exit codes/URL; help ignores other args.
+- `TestC8_Audit_MissingPathsUsage`: stderr error + audit usage, exit 2.
+- `TestC8_Audit_FlagsOrderIndependent`: `audit --strict paths`, `audit paths --strict`; persistent flags before/after subcommand.
+- `TestC8_Audit_ValidateLintUnchanged`: validate/lint behavior unchanged on corpus fixtures.
+
+**Implementation:** add `newAuditCmd`, `runAudit`, dedicated audit human/JSON renderers, `errMissingAuditPaths`, root/concise help updates.
+
+### Task C-C — Docs and verification
+
+- Update `README.md` with `audit` usage, flags, exit codes, human/JSON schema, all audit codes/confidence/evidence/thresholds/stopwords/trigger markers, non-goals.
+- Update `docs/spec/audit-log.md` with approvals, TDD evidence, inventory, verification, measurements.
+
+**Verification commands:**
+- `mise exec -- go test ./...`
+- `mise exec -- go vet ./...`
+- `mise exec -- go build ./...`
+- `mise exec -- golangci-lint run`
+- `mise run test && mise run lint && mise run build`
+- `git status --porcelain`

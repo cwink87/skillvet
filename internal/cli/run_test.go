@@ -699,6 +699,12 @@ func TestR17_README_CoversRequiredTopics(t *testing.T) {
 		"body-missing-steps",
 		"script-not-executable",
 		"reference-file-no-headings",
+		"skillcheck audit",
+		"duplicate-name",
+		"metadata-key-conflict",
+		"description-similar",
+		"duplicate-trigger-phrase",
+		"audit: ok",
 		"confidence",
 		"evidence",
 		"Non-goals",
@@ -1026,5 +1032,323 @@ func TestL8_Lint_ValidateUnchanged(t *testing.T) {
 	}
 	if strings.Contains(res.stdout, "warning") || strings.Contains(res.stdout, "body-empty") {
 		t.Fatalf("validate must not emit lint findings: %q", res.stdout)
+	}
+}
+
+// --- C7/C8: audit command ---
+
+func makeAuditCLISkill(t *testing.T, root, dirName, name, description, extraFrontmatter string) string {
+	t.Helper()
+	dir := filepath.Join(root, dirName)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	content := "---\nname: " + name + "\ndescription: " + description + "\n" + extraFrontmatter + "---\nBody\n"
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func auditNoFindingsFixture(t *testing.T) []string {
+	t.Helper()
+	root := t.TempDir()
+	a := makeAuditCLISkill(t, root, "skill-a", "skill-a", "Extract PDF text and fill forms. Use when handling PDFs.", "")
+	b := makeAuditCLISkill(t, root, "skill-b", "skill-b", "Manage Kubernetes deployments and rollbacks. Use when operating clusters.", "")
+	return []string{a, b}
+}
+
+func auditOneFindingFixture(t *testing.T) []string {
+	t.Helper()
+	root := t.TempDir()
+	a := makeAuditCLISkill(t, root, "dir-a", "shared-name", "Extract PDF text and fill forms.", "")
+	b := makeAuditCLISkill(t, root, "dir-b", "shared-name", "Manage Kubernetes deployments and rollbacks.", "")
+	return []string{a, b}
+}
+
+func auditManyFindingsFixture(t *testing.T) []string {
+	t.Helper()
+	root := t.TempDir()
+	desc := "Extract PDF text and fill forms. Use when handling PDFs."
+	a := makeAuditCLISkill(t, root, "dir-a", "shared-name", desc, "metadata:\n  author: \"org-a\"\n")
+	b := makeAuditCLISkill(t, root, "dir-b", "shared-name", desc, "metadata:\n  author: \"org-b\"\n")
+	return []string{a, b}
+}
+
+func TestC7_Audit_ExitCodes(t *testing.T) {
+	clean := auditNoFindingsFixture(t)
+	one := auditOneFindingFixture(t)
+	missing := filepath.Join(t.TempDir(), "does-not-exist")
+
+	cases := []struct {
+		name string
+		args []string
+		want int
+	}{
+		{"clean default", append([]string{"audit"}, clean...), 0},
+		{"findings default advisory", append([]string{"audit"}, one...), 0},
+		{"strict clean", append([]string{"audit", "--strict"}, clean...), 0},
+		{"strict findings", append([]string{"audit", "--strict"}, one...), 1},
+		{"prerequisite missing", []string{"audit", missing}, 3},
+		{"input error beats strict", append([]string{"audit", "--strict", missing}, one...), 3},
+		{"usage missing paths", []string{"audit"}, 2},
+		{"usage unknown flag", []string{"audit", "--bogus"}, 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := run(t, tc.args, nil, false)
+			if res.code != tc.want {
+				t.Fatalf("args %v: expected exit %d, got %d (stdout=%q stderr=%q)", tc.args, tc.want, res.code, res.stdout, res.stderr)
+			}
+		})
+	}
+}
+
+func TestC8_Audit_HumanOutput_ExactFormat(t *testing.T) {
+	clean := auditNoFindingsFixture(t)
+	one := auditOneFindingFixture(t)
+	many := auditManyFindingsFixture(t)
+
+	cleanRes := run(t, append([]string{"audit"}, clean...), nil, false)
+	if cleanRes.code != 0 || cleanRes.stderr != "" || cleanRes.stdout != "audit: ok\n" {
+		t.Fatalf("unexpected clean audit output: %+v", cleanRes)
+	}
+
+	oneRes := run(t, append([]string{"audit"}, one...), nil, false)
+	wantOne := "audit: 1 finding\n" +
+		"  warning [duplicate-name] (high): skill name \"shared-name\" is declared by 2 skills (name: \"shared-name\"; skills: " + one[0] + ", " + one[1] + ")\n"
+	if oneRes.stdout != wantOne {
+		t.Fatalf("unexpected one-finding audit output:\nwant %q\ngot  %q", wantOne, oneRes.stdout)
+	}
+
+	manyRes := run(t, append([]string{"audit"}, many...), nil, false)
+	if !strings.HasPrefix(manyRes.stdout, "audit: 4 findings\n") {
+		t.Fatalf("expected 4 findings header, got %q", manyRes.stdout)
+	}
+	for _, want := range []string{
+		"  warning [duplicate-name] (high):",
+		"  warning [metadata-key-conflict] (low):",
+		"  warning [description-duplicate] (high):",
+		"  warning [duplicate-trigger-phrase] (medium):",
+	} {
+		if !strings.Contains(manyRes.stdout, want) {
+			t.Fatalf("audit output missing %q:\n%s", want, manyRes.stdout)
+		}
+	}
+}
+
+func TestC8_Audit_JSONOutput_Schema(t *testing.T) {
+	clean := auditNoFindingsFixture(t)
+	many := auditManyFindingsFixture(t)
+
+	cleanRes := run(t, append([]string{"audit", "--json"}, clean...), nil, false)
+	if cleanRes.code != 0 || cleanRes.stderr != "" {
+		t.Fatalf("clean JSON audit: %+v", cleanRes)
+	}
+	if !strings.Contains(cleanRes.stdout, `"findings":[]`) {
+		t.Fatalf("findings must be empty array, got %q", cleanRes.stdout)
+	}
+
+	res := run(t, append([]string{"audit", "--json"}, many...), nil, false)
+	if res.code != 0 {
+		t.Fatalf("expected exit 0, got %d", res.code)
+	}
+	if !strings.HasSuffix(res.stdout, "\n") {
+		t.Fatal("JSON output must end with newline")
+	}
+	if strings.Contains(res.stdout, "\x1b[") {
+		t.Fatalf("JSON output must not contain ANSI: %q", res.stdout)
+	}
+	if strings.Contains(res.stdout, "warning [") {
+		t.Fatalf("JSON output must not contain human output: %q", res.stdout)
+	}
+
+	var doc struct {
+		Findings []struct {
+			Code       string   `json:"code"`
+			Message    string   `json:"message"`
+			Confidence string   `json:"confidence"`
+			Evidence   string   `json:"evidence"`
+			Skills     []string `json:"skills"`
+		} `json:"findings"`
+	}
+	if err := json.Unmarshal([]byte(res.stdout), &doc); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, res.stdout)
+	}
+	if len(doc.Findings) != 4 {
+		t.Fatalf("expected 4 findings, got %+v", doc.Findings)
+	}
+	for _, f := range doc.Findings {
+		if f.Code == "" || f.Message == "" || f.Evidence == "" || len(f.Skills) == 0 {
+			t.Fatalf("finding missing fields: %+v", f)
+		}
+		if f.Confidence != "high" && f.Confidence != "medium" && f.Confidence != "low" {
+			t.Fatalf("invalid confidence: %+v", f)
+		}
+	}
+	if doc.Findings[0].Code != "duplicate-name" || doc.Findings[0].Confidence != "high" {
+		t.Fatalf("unexpected first finding: %+v", doc.Findings[0])
+	}
+}
+
+func TestC8_Audit_JSONInputErrorStillPrintsJSON(t *testing.T) {
+	clean := auditNoFindingsFixture(t)
+	missing := filepath.Join(t.TempDir(), "does-not-exist")
+
+	res := run(t, append([]string{"audit", "--json", missing}, clean...), nil, false)
+	if res.code != 3 {
+		t.Fatalf("expected exit 3, got %d", res.code)
+	}
+	if !strings.Contains(res.stderr, "error:") || !strings.Contains(res.stderr, "does not exist") {
+		t.Fatalf("expected stderr input error, got %q", res.stderr)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(res.stdout), &doc); err != nil {
+		t.Fatalf("expected JSON on stdout, got %q", res.stdout)
+	}
+	if !strings.Contains(res.stdout, `"findings":[]`) {
+		t.Fatalf("expected empty findings array, got %q", res.stdout)
+	}
+}
+
+func TestC8_Audit_QuietAndColor(t *testing.T) {
+	clean := auditNoFindingsFixture(t)
+	one := auditOneFindingFixture(t)
+
+	t.Run("quiet suppresses human stdout", func(t *testing.T) {
+		res := run(t, append([]string{"audit", "-q"}, one...), nil, false)
+		if res.code != 0 || res.stdout != "" || res.stderr != "" {
+			t.Fatalf("unexpected quiet audit result: %+v", res)
+		}
+		strict := run(t, append([]string{"audit", "--strict", "-q"}, one...), nil, false)
+		if strict.code != 1 || strict.stdout != "" {
+			t.Fatalf("unexpected quiet strict audit result: %+v", strict)
+		}
+	})
+	t.Run("quiet does not suppress json", func(t *testing.T) {
+		res := run(t, append([]string{"audit", "--json", "-q"}, clean...), nil, false)
+		if res.code != 0 {
+			t.Fatalf("expected exit 0, got %d", res.code)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal([]byte(res.stdout), &doc); err != nil {
+			t.Fatalf("expected JSON, got %q", res.stdout)
+		}
+	})
+	t.Run("color detection", func(t *testing.T) {
+		forced := run(t, append([]string{"audit"}, clean...), map[string]string{"FORCE_COLOR": "1"}, false)
+		if !strings.Contains(forced.stdout, "\x1b[") {
+			t.Fatalf("FORCE_COLOR should enable audit color: %q", forced.stdout)
+		}
+		noColor := run(t, append([]string{"audit"}, clean...), map[string]string{"FORCE_COLOR": "1", "NO_COLOR": "1"}, false)
+		if strings.Contains(noColor.stdout, "\x1b[") {
+			t.Fatalf("NO_COLOR must disable audit color: %q", noColor.stdout)
+		}
+		flag := run(t, append([]string{"audit", "--no-color"}, clean...), map[string]string{"FORCE_COLOR": "1"}, false)
+		if strings.Contains(flag.stdout, "\x1b[") {
+			t.Fatalf("--no-color must disable audit color: %q", flag.stdout)
+		}
+		jsonColor := run(t, append([]string{"audit", "--json"}, clean...), map[string]string{"FORCE_COLOR": "1"}, true)
+		if strings.Contains(jsonColor.stdout, "\x1b[") {
+			t.Fatalf("audit JSON must never contain ANSI: %q", jsonColor.stdout)
+		}
+	})
+}
+
+func TestC8_Audit_Help(t *testing.T) {
+	for _, args := range [][]string{{"audit", "--help"}, {"audit", "-h"}, {"help", "audit"}} {
+		res := run(t, args, nil, false)
+		if res.code != 0 {
+			t.Fatalf("args %v: expected exit 0, got %d", args, res.code)
+		}
+		if res.stderr != "" {
+			t.Fatalf("args %v: expected empty stderr, got %q", args, res.stderr)
+		}
+		for _, want := range []string{
+			"Usage:",
+			"skillcheck audit <path>...",
+			"Examples:",
+			"--strict",
+			"--json",
+			"--quiet",
+			"--no-color",
+			"--help",
+			"Exit codes",
+			"https://github.com/cwink/skillcheck",
+		} {
+			if !strings.Contains(res.stdout, want) {
+				t.Fatalf("args %v: audit help missing %q:\n%s", args, want, res.stdout)
+			}
+		}
+	}
+
+	rootHelp := run(t, []string{"--help"}, nil, false)
+	if !strings.Contains(rootHelp.stdout, "audit") {
+		t.Fatalf("root help should list audit command:\n%s", rootHelp.stdout)
+	}
+	concise := run(t, nil, nil, false)
+	if !strings.Contains(concise.stdout, "skillcheck audit <path>...") {
+		t.Fatalf("concise help should list audit usage:\n%s", concise.stdout)
+	}
+	missingHelp := run(t, []string{"audit", "/definitely/missing", "--help"}, nil, false)
+	if missingHelp.code != 0 || missingHelp.stderr != "" || !strings.Contains(missingHelp.stdout, "Usage:") {
+		t.Fatalf("audit --help must ignore other args: %+v", missingHelp)
+	}
+}
+
+func TestC8_Audit_MissingPathsUsage(t *testing.T) {
+	res := run(t, []string{"audit"}, nil, false)
+	if res.code != 2 {
+		t.Fatalf("expected exit 2, got %d", res.code)
+	}
+	if res.stdout != "" {
+		t.Fatalf("expected empty stdout, got %q", res.stdout)
+	}
+	for _, want := range []string{"error:", "at least one", "Usage:", "skillcheck audit <path>...", "skillcheck audit --help"} {
+		if !strings.Contains(res.stderr, want) {
+			t.Fatalf("stderr missing %q: %q", want, res.stderr)
+		}
+	}
+}
+
+func TestC8_Audit_FlagsOrderIndependent(t *testing.T) {
+	clean := auditNoFindingsFixture(t)
+	one := auditOneFindingFixture(t)
+
+	for _, args := range [][]string{
+		append([]string{"audit", "--strict"}, one...),
+		append(append([]string{"audit"}, one...), "--strict"),
+	} {
+		res := run(t, args, nil, false)
+		if res.code != 1 {
+			t.Fatalf("args %v: expected exit 1, got %d", args, res.code)
+		}
+	}
+
+	before := run(t, append([]string{"--json", "audit"}, clean...), nil, false)
+	after := run(t, append(append([]string{"audit"}, clean...), "--json"), nil, false)
+	for name, res := range map[string]runResult{"before": before, "after": after} {
+		if res.code != 0 {
+			t.Fatalf("%s: expected exit 0, got %d (stderr=%q)", name, res.code, res.stderr)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal([]byte(res.stdout), &doc); err != nil {
+			t.Fatalf("%s: expected JSON, got %q", name, res.stdout)
+		}
+	}
+}
+
+func TestC8_Audit_ValidateLintUnchanged(t *testing.T) {
+	clean := auditNoFindingsFixture(t)
+
+	validateRes := run(t, []string{"validate", clean[0]}, nil, false)
+	if validateRes.code != 0 || validateRes.stdout != clean[0]+": valid\n" {
+		t.Fatalf("validate behavior changed: %+v", validateRes)
+	}
+
+	lintSkill := makeCleanLintSkill(t, "lint-clean")
+	lintRes := run(t, []string{"lint", lintSkill}, nil, false)
+	if lintRes.code != 0 || lintRes.stdout != lintSkill+": ok\n" {
+		t.Fatalf("lint behavior changed: %+v", lintRes)
 	}
 }

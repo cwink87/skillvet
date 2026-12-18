@@ -42,8 +42,10 @@
 | `internal/skill/references_test.go` | requirement tests `TestR10_Reference_*` | Markdown extraction, chain/cycle, and referenced-file size tests | AC11, AC21, AC22 |
 | `internal/skill/lint.go` | `Lint(path string) LintResult`, `LintFinding` | Separate advisory heuristic layer: description, body structure, scripts, reference focus; shared parser/Markdown extraction | L1–L6 |
 | `internal/skill/lint_test.go` | requirement tests `TestL*_*` | Fail-to-pass acceptance tests for lint heuristics and prerequisites | AC23–AC28 |
+| `internal/skill/audit.go` | `Audit(paths []string) AuditResult`, `AuditFinding`, `AuditInputError` | Separate corpus audit layer: path dedupe, duplicate name, metadata conflict, description duplicate/similarity, trigger phrase overlap | C1–C6 |
+| `internal/skill/audit_test.go` | requirement tests `TestC*_*` | Fail-to-pass acceptance tests for corpus audit checks | AC30–AC34 |
 | `internal/cli/run.go` | `Run(args []string, opts Options) int` | Command dispatch, help/version, flags, human/JSON output, color/quiet, exit-code aggregation; add `lint` command and dedicated lint renderers | R11–R15, L7–L8 |
-| `internal/cli/run_test.go` | requirement tests `TestR11_*`…`TestR15_*`, `TestL*_*` | Fail-to-pass acceptance tests for CLI behavior (validate unchanged + lint command) | AC12–AC18, AC29 |
+| `internal/cli/run_test.go` | requirement tests `TestR11_*`…`TestR15_*`, `TestL*_*`, `TestC*_*` | Fail-to-pass acceptance tests for CLI behavior (validate/lint unchanged + audit command) | AC12–AC18, AC29, AC35 |
 | `cmd/skillcheck/main.go` | `main` | Wire `os.Args`, stdout/stderr, env, TTY detection into `cli.Run` | R13, R14 |
 | `README.md` | docs | Usage, exit codes, output contracts, rule/warning codes, non-goals | R17 |
 

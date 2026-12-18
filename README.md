@@ -7,7 +7,8 @@
 Hard specification requirements are reported as **errors** and fail validation. Selected
 objective recommendations are reported as **warnings** and never fail validation.
 `skillcheck lint` is a separate advisory heuristic layer for softer authoring guidance;
-it never changes `validate` output or exit codes.
+it never changes `validate` output or exit codes. `skillcheck audit` adds corpus-level
+checks across multiple explicit skill directories.
 
 ## Tooling (mise)
 
@@ -48,16 +49,21 @@ skillcheck validate -q ./my-skill
 skillcheck lint ./my-skill
 skillcheck lint --strict ./my-skill
 skillcheck lint --json ./my-skill
+skillcheck audit ./skill-a ./skill-b
+skillcheck audit --strict ./skill-a ./skill-b
+skillcheck audit --json ./skill-a ./skill-b
 skillcheck --help
 skillcheck validate --help
 skillcheck lint --help
+skillcheck audit --help
 skillcheck --version
 ```
 
 Each positional path must be a skill directory containing a `SKILL.md` file. Paths are
 processed in argument order. There is no recursive discovery, no stdin input, and no
 direct `SKILL.md` file-path argument. `validate` checks spec compliance; `lint` requires
-a parseable `SKILL.md` and emits advisory heuristic findings.
+a parseable `SKILL.md` and emits advisory heuristic findings; `audit` compares multiple
+explicit skill directories (duplicate paths deduped by cleaned absolute path).
 
 ### Flags
 
@@ -66,13 +72,13 @@ a parseable `SKILL.md` and emits advisory heuristic findings.
 | `--json` | Print one machine-readable JSON document to stdout (disables human output and color). |
 | `-q`, `--quiet` | Suppress all human-readable stdout output; exit code and stderr usage errors remain. Does not suppress `--json`. |
 | `--no-color` | Disable color output. |
-| `--strict` | Lint only: exit `1` when any lint finding is emitted. |
+| `--strict` | Lint/audit only: exit `1` when any lint/audit finding is emitted. |
 | `-h`, `--help` | Show help. Works on the root command, `validate`, and `lint`, and ignores other arguments. |
 | `--version` | Print `skillcheck 0.1.0` and exit `0` (root flag). |
 
 Persistent flags (`--json`, `-q/--quiet`, `--no-color`) are order-independent relative
 to the subcommand and positional arguments. `--strict` and positional arguments are
-order-independent after the `lint` subcommand. `--` terminates flag parsing.
+order-independent after the `lint` or `audit` subcommand. `--` terminates flag parsing.
 
 Color is enabled only when all of the following hold: `--no-color` is absent,
 `NO_COLOR` is unset/empty, `FORCE_COLOR` is unset/empty/`0` **or** stdout is a TTY
@@ -97,6 +103,15 @@ with `TERM != dumb`. JSON output is never colored. Help/version output is never 
 | `1` | `--strict` was passed and at least one finding was emitted. |
 | `2` | Usage error (unknown command/flag, missing path argument). |
 | `3` | One or more prerequisite/I/O failures (path missing, not a directory, `SKILL.md` missing or unparseable), taking precedence over `--strict` exit `1`. |
+
+### `audit`
+
+| Code | Meaning |
+|------|---------|
+| `0` | Audit ran successfully; findings are allowed without `--strict`. |
+| `1` | `--strict` was passed and at least one finding was emitted. |
+| `2` | Usage error (unknown command/flag, missing path argument). |
+| `3` | One or more prerequisite/I/O failures, taking precedence over `--strict` exit `1`. |
 
 Help and version requests exit `0`. `skillcheck` with no arguments prints concise help
 to stdout and exits `2`.
@@ -362,11 +377,72 @@ once, cycles stop, non-Markdown targets are skipped. Size/chain warnings remain 
 | `reference-file-no-headings` | low | Non-empty referenced Markdown file has no Markdown heading. |
 | `reference-file-many-sections` | low | Referenced Markdown file has more than 8 level-1/2 headings. |
 
+## Audit output
+
+Audit compares multiple explicit skill directories; it performs no recursive discovery.
+Paths are deduped by cleaned absolute path (first supplied path is the display label),
+and skills are analyzed in ascending cleaned-absolute-path order. A skill must have a
+parseable `SKILL.md`; field-level validation errors do not block auditing.
+Missing/unparseable paths print an error to stderr, are omitted, and cause exit `3`.
+
+### Audit human output
+
+```text
+audit: ok
+```
+
+```text
+audit: 1 finding
+  warning [duplicate-name] (high): skill name "pdf-tools" is declared by 2 skills (name: "pdf-tools"; skills: /path/a, /path/b)
+```
+
+- Header: `audit: ok`, `audit: 1 finding`, or `audit: N findings`.
+- Each finding: `  warning [<code>] (<confidence>): <message> (<evidence>; skills: <paths>)`.
+- `-q`/`--quiet` suppresses human stdout; exit codes and stderr errors remain.
+
+### Audit JSON output (`--json`)
+
+Exactly one JSON object followed by a newline:
+
+```json
+{
+  "findings": [
+    {
+      "code": "duplicate-name",
+      "message": "skill name \"pdf-tools\" is declared by 2 skills",
+      "confidence": "high",
+      "evidence": "name: \"pdf-tools\"",
+      "skills": ["/path/a", "/path/b"]
+    }
+  ]
+}
+```
+
+`findings` and each `skills` array are always arrays (`[]` when empty). Findings are
+ordered by group: `duplicate-name`, `metadata-key-conflict`, `description-duplicate`,
+`description-similar`, `duplicate-trigger-phrase`; duplicates by `(code, evidence, skills)`
+emit once. JSON is never colored and is unaffected by `-q`. Color applies only to human
+labels (`ok`, `warning`) under the same rules as `validate`.
+
+### Audit checks
+
+| Code | Confidence | Rule |
+|------|------------|------|
+| `duplicate-name` | high | Two or more skills declare the same non-empty `name`. Evidence `name: "..."`; skills list all declaring skills sorted by path. |
+| `metadata-key-conflict` | low | A `metadata` key has more than one distinct string value across skills (non-string entries skipped). Evidence lists distinct values sorted; skills list all declaring skills. |
+| `description-duplicate` | high | Two descriptions have identical non-empty token sets after lowercasing, punctuation splitting, and stopword removal. |
+| `description-similar` | medium | Two non-duplicate descriptions each have at least 3 tokens and token-set Jaccard similarity `>= 0.6`. |
+| `duplicate-trigger-phrase` | medium | Two or more skills share the same normalized trigger phrase (>=2 tokens) extracted after `when`, `whenever`, `use when`, `use this skill when`, `use for`, `use this skill for`, or `use to`, stopping at `.`, `!`, `?`, `;`, or newline. |
+
+Description stopwords: `a, an, and, are, as, at, be, by, can, do, does, for, from, in,
+into, is, it, of, on, or, should, skill, skills, that, the, this, to, use, used, user,
+users, using, when, whenever, will, with, you, your`.
+
 ## Non-goals
 
-- Judging skill effectiveness or subjective description quality beyond the spec and
-  heuristic lint checks.
-- LLM/network review, auto-fixing skills, remote registries, web docs.
+- Judging skill effectiveness or subjective description quality beyond the spec,
+  heuristic lint checks, and lexical corpus checks.
+- LLM/network review, embeddings, auto-fixing skills, remote registries, web docs.
 - License linting/validation (only `license-type` validation exists).
 - Recursive skill discovery, stdin validation, or direct `SKILL.md` file arguments.
 - Interactive prompts, progress UI, or a pager.
@@ -377,6 +453,6 @@ once, cycles stop, non-Markdown targets are skipped. Size/chain warnings remain 
 ## Development
 
 Tests are requirement-driven (TDD): test names reference requirement/acceptance IDs and
-assert observable behavior at the validator/lint/CLI boundaries. See `docs/spec/` for the
+assert observable behavior at the validator/lint/audit/CLI boundaries. See `docs/spec/` for the
 intent brief, clarification log, behavioral specification, context map, implementation
 plan, and audit log.

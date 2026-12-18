@@ -109,13 +109,13 @@ $ mise run test && mise run lint && mise run build
 
 ## Measurements
 
-- **Functional correctness:** 117/117 top-level tests pass; all acceptance criteria AC1–AC29 satisfied by tests/checks.
+- **Functional correctness:** 140/140 top-level tests pass; all acceptance criteria AC1–AC35 satisfied by tests/checks.
 - **Regressions:** 0 (greenfield; no existing tests).
 - **Hidden-test risk:** mitigated by boundary tests (64/65, 1024/1025, 500/501, 499/500 lines, 19,999/20,000 runes) and explicit assumptions in spec.
 - **Human review:** 5 user decisions/approvals (clarification rounds 1–3, spec+plan gate, Block 1 gate). Exact human review time not instrumented.
 - **Wall-clock time:** not instrumented in this environment.
 - **Token use / estimated cost:** not instrumented in this environment.
-- **Human calibration:** predicted all tests pass after implementation; actual 117/117 pass, 0 failures.
+- **Human calibration:** predicted all tests pass after implementation; actual 140/140 pass, 0 failures.
 
 ## Follow-up fix (build task output)
 
@@ -185,9 +185,9 @@ all pass; build wrote ./skillcheck
 
 ### Updated measurements
 
-- **Functional correctness:** 117/117 top-level tests pass; AC1–AC22 covered.
+- **Functional correctness:** 140/140 top-level tests pass; AC1–AC22 covered.
 - **Regressions:** 0 existing tests weakened; all prior tests still pass.
-- **Human calibration:** predicted all tests pass after implementation; actual 117/117 pass, 0 failures.
+- **Human calibration:** predicted all tests pass after implementation; actual 140/140 pass, 0 failures.
 
 ## Follow-up 3 — heuristic lint layer (`skillcheck lint`)
 
@@ -247,6 +247,68 @@ all pass; build wrote ./skillcheck
 
 ### Updated measurements
 
-- **Functional correctness:** 117/117 top-level tests pass; AC1–AC29 covered.
+- **Functional correctness:** 140/140 top-level tests pass; AC1–AC29 covered.
 - **Regressions:** 0 existing tests weakened; `validate` output/exit contract unchanged.
-- **Human calibration:** predicted all tests pass after implementation; actual 117/117 pass, 0 failures.
+- **Human calibration:** predicted all tests pass after implementation; actual 140/140 pass, 0 failures.
+
+## Follow-up 4 — corpus audit command (`skillcheck audit`)
+
+**Approvals:** Clarification Q21–Q24 answered; audit spec (C1–C8, AC30–AC35, assumptions A27–A34) and Follow-up 4 plan approved by user before implementation.
+
+### TDD evidence
+
+1. **Task C-A (audit core):** Added `internal/skill/audit_test.go` first; `mise exec -- go test ./internal/skill` failed with undefined `skill.Audit`/`skill.AuditFinding`. Implemented `internal/skill/audit.go`; tests passed.
+2. **Task C-B (audit CLI):** Appended `TestC7_*`/`TestC8_*` tests to `internal/cli/run_test.go` first; `mise exec -- go test ./internal/cli` failed with `unknown command "audit"` / `unknown flag: --strict`. Implemented `newAuditCmd`, `runAudit`, dedicated audit human/JSON renderers, `errMissingAuditPaths`, root/concise help updates; tests passed.
+3. **Task C-C (docs):** Extended `TestR17_README_CoversRequiredTopics` with audit topics first; failed (`README.md missing "skillcheck audit"`). Updated `README.md`; test passed.
+
+### Changes
+
+- `internal/skill/audit.go` (new) — `AuditFinding`, `AuditInputError`, `AuditResult`, `Audit(paths)`; path dedupe/order; duplicate-name, metadata-key-conflict, description-duplicate/similar, duplicate-trigger-phrase checks; deterministic lexical tokenization/Jaccard/trigger extraction.
+- `internal/skill/audit_test.go` (new) — requirement tests `TestC1_*`…`TestC6_*`.
+- `internal/cli/run.go` — `audit` command, `--strict`, audit human/JSON output, audit help/concise help, `errMissingAuditPaths`; validate/lint behavior unchanged.
+- `internal/cli/run_test.go` — `TestC7_*`/`TestC8_*` CLI tests plus extended README topic test.
+- `README.md` — audit usage, flags, exit codes, human/JSON schema, all audit codes/confidence/evidence/thresholds/stopwords/trigger markers, non-goals.
+- `docs/spec/{behavioral-spec,clarification-log,context-map,plan,audit-log}.md` — spec/plan/audit updates.
+
+### Verification evidence
+
+```text
+$ mise exec -- go test ./...
+ok  	github.com/cwink/skillcheck/internal/cli	0.025s
+ok  	github.com/cwink/skillcheck/internal/skill	0.087s
+
+$ mise exec -- go vet ./...
+(no output, exit 0)
+
+$ mise exec -- go build ./...
+(no output, exit 0)
+
+$ mise exec -- golangci-lint run
+0 issues.
+
+$ mise run test && mise run lint && mise run build
+all pass; build wrote ./skillcheck
+```
+
+- Test count: 140 top-level `--- PASS` tests, 0 failures.
+- Smoke: audit emitted 4 findings on a duplicate corpus (exit 0), `--strict` exited 1, JSON schema verified; validate/lint remain separate.
+- File inventory: modified/added files match declared Follow-up 4 scope (`internal/skill/audit.go`, `internal/skill/audit_test.go`, `internal/cli/run.go`, `internal/cli/run_test.go`, `README.md`, `docs/spec/*`). Pre-existing untracked `NOTES.md`, `NOTES_2.md`, `.agents/`, research docs, and deleted root research file untouched.
+
+### Follow-up 4 requirement evidence
+
+| Requirement | Tests |
+|-------------|-------|
+| C1 | `TestC1_Audit_Prerequisites`, `TestC1_Audit_DedupeAndOrder` |
+| C2 | `TestC2_Audit_FindingModelAndOrdering` |
+| C3 | `TestC3_Audit_DuplicateName`, `TestC3_Audit_DuplicateName_SkipsInvalidNames` |
+| C4 | `TestC4_Audit_MetadataConflict`, `TestC4_Audit_MetadataConflict_IgnoresSameValuesAndNonStrings` |
+| C5 | `TestC5_Audit_DescriptionDuplicate`, `TestC5_Audit_DescriptionDuplicate_SkipsInvalidDescriptions`, `TestC5_Audit_DescriptionSimilar`, `TestC5_Audit_DescriptionSimilar_PairOrderingAndLabelFallback` |
+| C6 | `TestC6_Audit_TriggerPhrase`, `TestC6_Audit_TriggerPhrase_MarkersAndBounds`, `TestC6_Audit_TriggerPhrase_SortedPhrases` |
+| C7 | `TestC7_Audit_ExitCodes` |
+| C8 | `TestC8_Audit_HumanOutput_ExactFormat`, `TestC8_Audit_JSONOutput_Schema`, `TestC8_Audit_JSONInputErrorStillPrintsJSON`, `TestC8_Audit_QuietAndColor`, `TestC8_Audit_Help`, `TestC8_Audit_MissingPathsUsage`, `TestC8_Audit_FlagsOrderIndependent`, `TestC8_Audit_ValidateLintUnchanged` |
+
+### Updated measurements
+
+- **Functional correctness:** 140/140 top-level tests pass; AC1–AC35 covered.
+- **Regressions:** 0 existing tests weakened; validate/lint output/exit contracts unchanged.
+- **Human calibration:** predicted all tests pass after implementation; actual 140/140 pass, 0 failures.

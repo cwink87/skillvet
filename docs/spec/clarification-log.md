@@ -22,6 +22,10 @@
 | Q18 | Incompleteness | Which heuristic rule groups? | Description quality, body structure, script hygiene, reference focus; license linting/validation left out. | Answered |
 | Q19 | Ambiguity | Lint exit codes? | Advisory by default (0 even with findings); `--strict` exits 1 on findings; usage 2; prerequisite/I/O 3. | Answered |
 | Q20 | Ambiguity | Lint output schema? | Dedicated lint schema: JSON `{results:[{path, findings:[{code,message,confidence,evidence}]}]}`; human `<path>: ok|N finding(s)` plus `warning [code] (confidence): message (evidence)`. | Answered |
+| Q21 | Ambiguity | Audit discovery semantics? | Skill directories only (one or more); no recursive discovery; dedupe by cleaned absolute path. | Answered |
+| Q22 | Incompleteness | Which corpus checks? | Duplicate skill name, metadata key value conflict, description similarity/duplicate, duplicate trigger phrase. | Answered |
+| Q23 | Ambiguity | Audit exit/strictness contract? | Advisory by default (0 even with findings); `--strict` exits 1 on findings; usage 2; prerequisite/I/O 3. | Answered |
+| Q24 | Ambiguity | Audit output schema? | Dedicated schema `{findings:[{code,message,confidence,evidence,skills:[...]}]}`; human `audit: ok|N finding(s)` plus `warning [code] (confidence): message (evidence; skills: ...)`. | Answered |
 
 ## Assumptions (not asked, made explicit)
 
@@ -53,3 +57,11 @@
 | A24 | Reference focus reuses R10 extraction/traversal and does not duplicate size/chain warnings. | Keeps validate as the home for reference hygiene warnings. |
 | A25 | Empty/whitespace-only body emits only `body-empty` and skips other body-structure heuristics. | Avoids four noisy findings for an empty body. |
 | A26 | Lint findings dedupe by `(code, evidence)` within a path; order is description, body, scripts (sorted path), reference focus (DFS document order). | Deterministic output. |
+| A27 | Audit skills are sorted by cleaned absolute path for analysis; display labels keep the first supplied path; finding `skills` are sorted display paths. | Deterministic output independent of argument order. |
+| A28 | Audit description tokenization drops the explicit stopword list; similarity threshold is Jaccard >= 0.6 with at least 3 tokens per description. | Simple deterministic lexical collision heuristic. |
+| A29 | Audit trigger markers are `use this skill when`, `use when`, `whenever`, `when`, `use this skill for`, `use for`, `use to`; phrases stop at `.`, `!`, `?`, `;`, newline; require >=2 non-stopword tokens. | Deterministic trigger-overlap heuristic. |
+| A30 | Audit metadata conflicts require string keys/values and at least two distinct values across skills; identical values do not warn. | Avoids false positives on shared values like version. |
+| A31 | Audit findings dedupe by `(code, evidence, skills)`; group order is duplicate-name, metadata-key-conflict, description-duplicate, description-similar, duplicate-trigger-phrase. | Deterministic ordering. |
+| A32 | Audit prerequisite failures print stderr errors, omit failed skills, continue others, and exit 3 (precedence over strict 1). Field validation errors do not block auditing. | Consistent with lint; keeps validation separate. |
+| A33 | Audit `--strict` is local to `audit` and order-independent after the `audit` subcommand; persistent flags work before/after the subcommand. | Matches lint flag semantics. |
+| A34 | Audit labels in messages use declared non-empty `name` when present, otherwise display path. | Human-readable and deterministic. |
