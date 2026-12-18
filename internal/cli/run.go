@@ -34,7 +34,10 @@ func (e *exitError) Error() string {
 	return fmt.Sprintf("exit %d", e.code)
 }
 
-var errMissingPaths = errors.New("at least one skill directory path is required")
+var (
+	errMissingPaths     = errors.New("at least one skill directory path is required")
+	errMissingLintPaths = errors.New("at least one skill directory path is required")
+)
 
 // Run executes the CLI with the given arguments and returns the process exit code.
 func Run(args []string, opts Options) int {
@@ -69,6 +72,13 @@ func Run(args []string, opts Options) int {
 		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck validate --help' for more information.")
 		return 2
 	}
+	if errors.Is(err, errMissingLintPaths) {
+		_, _ = fmt.Fprintln(opts.Stderr, "error: at least one skill directory path is required")
+		_, _ = fmt.Fprintln(opts.Stderr, "Usage:")
+		_, _ = fmt.Fprintln(opts.Stderr, "  skillcheck lint <path>...")
+		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillcheck lint --help' for more information.")
+		return 2
+	}
 	_, _ = fmt.Fprintf(opts.Stderr, "error: %v\n", err)
 	return 2
 }
@@ -76,15 +86,17 @@ func Run(args []string, opts Options) int {
 func newRoot(opts *Options) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "skillcheck",
-		Short: "Validate Agent Skills directories against the agentskills.io specification",
-		Long: `Validate Agent Skills directories against the agentskills.io specification.
+		Short: "Validate and lint Agent Skills directories against the agentskills.io specification",
+		Long: `Validate and lint Agent Skills directories against the agentskills.io specification.
 
-Checks required SKILL.md frontmatter, naming rules, optional fields, and selected
-recommendations (warnings). Reports are written to stdout; usage errors to stderr.
+Validate checks required SKILL.md frontmatter, naming rules, optional fields, and
+selected recommendations (warnings). Lint runs separate advisory heuristic checks.
+Reports are written to stdout; usage errors to stderr.
 
 Documentation and issues: ` + docsURL,
 		Example: `  skillcheck validate ./my-skill
-  skillcheck validate --json ./skill-a ./skill-b`,
+  skillcheck validate --json ./skill-a ./skill-b
+  skillcheck lint --strict ./my-skill`,
 		Version:                    Version,
 		SilenceErrors:              true,
 		SilenceUsage:               true,
@@ -112,7 +124,7 @@ Documentation and issues: ` + docsURL,
 	root.PersistentFlags().Bool("json", false, "Output machine-readable JSON")
 	root.PersistentFlags().BoolP("quiet", "q", false, "Suppress human-readable stdout output")
 	root.PersistentFlags().Bool("no-color", false, "Disable color output")
-	root.AddCommand(newValidateCmd(opts))
+	root.AddCommand(newValidateCmd(opts), newLintCmd(opts))
 	return root
 }
 
@@ -149,6 +161,77 @@ Documentation and issues: ` + docsURL,
 			return runValidate(cmd, args, opts, jsonOut, quiet, noColor)
 		},
 	}
+}
+
+func newLintCmd(opts *Options) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "lint <path>...",
+		Short: "Run heuristic lint checks on one or more skill directories",
+		Long: `Run heuristic lint checks on one or more Agent Skills directories.
+
+Lint findings are advisory heuristics and are separate from validation.
+Each PATH must be a skill directory containing a parseable SKILL.md file.
+
+Exit codes:
+  0  lint ran successfully (findings allowed)
+  1  --strict was passed and at least one finding was emitted
+  2  usage error
+  3  input/I/O error (path missing, not a directory, SKILL.md missing or unparseable)
+
+Documentation and issues: ` + docsURL,
+		Example: `  skillcheck lint ./my-skill
+  skillcheck lint --strict ./skill-a ./skill-b
+  skillcheck lint --json ./my-skill`,
+		SilenceErrors: true,
+		SilenceUsage:  true,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return errMissingLintPaths
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			jsonOut, _ := cmd.Flags().GetBool("json")
+			quiet, _ := cmd.Flags().GetBool("quiet")
+			noColor, _ := cmd.Flags().GetBool("no-color")
+			strict, _ := cmd.Flags().GetBool("strict")
+			return runLint(args, opts, jsonOut, quiet, noColor, strict)
+		},
+	}
+	cmd.Flags().Bool("strict", false, "Exit 1 if any lint finding is emitted")
+	return cmd
+}
+
+func runLint(paths []string, opts *Options, jsonOut, quiet, noColor, strict bool) error {
+	results := make([]skill.LintResult, 0, len(paths))
+	anyInputError := false
+	anyFindings := false
+	for _, p := range paths {
+		res := skill.Lint(p)
+		if res.InputError != "" {
+			anyInputError = true
+			_, _ = fmt.Fprintf(opts.Stderr, "error: %s\n", res.InputError)
+			continue
+		}
+		results = append(results, res)
+		if len(res.Findings) > 0 {
+			anyFindings = true
+		}
+	}
+
+	if jsonOut {
+		writeLintJSON(opts.Stdout, results)
+	} else if !quiet {
+		writeLintHuman(opts.Stdout, results, colorEnabled(opts, noColor))
+	}
+
+	if anyInputError {
+		return &exitError{code: 3}
+	}
+	if strict && anyFindings {
+		return &exitError{code: 1}
+	}
+	return nil
 }
 
 func runValidate(cmd *cobra.Command, paths []string, opts *Options, jsonOut, quiet, noColor bool) error {
@@ -226,6 +309,71 @@ func writeJSON(w io.Writer, results []skill.Result) {
 	_, _ = fmt.Fprintln(w, string(data))
 }
 
+type lintJSONFinding struct {
+	Code       string `json:"code"`
+	Message    string `json:"message"`
+	Confidence string `json:"confidence"`
+	Evidence   string `json:"evidence"`
+}
+
+type lintJSONResult struct {
+	Path     string            `json:"path"`
+	Findings []lintJSONFinding `json:"findings"`
+}
+
+type lintJSONDocument struct {
+	Results []lintJSONResult `json:"results"`
+}
+
+func writeLintJSON(w io.Writer, results []skill.LintResult) {
+	doc := lintJSONDocument{Results: make([]lintJSONResult, 0, len(results))}
+	for _, res := range results {
+		jr := lintJSONResult{
+			Path:     res.Path,
+			Findings: make([]lintJSONFinding, 0, len(res.Findings)),
+		}
+		for _, f := range res.Findings {
+			jr.Findings = append(jr.Findings, lintJSONFinding{
+				Code:       f.Code,
+				Message:    f.Message,
+				Confidence: f.Confidence,
+				Evidence:   f.Evidence,
+			})
+		}
+		doc.Results = append(doc.Results, jr)
+	}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		return
+	}
+	_, _ = fmt.Fprintln(w, string(data))
+}
+
+func writeLintHuman(w io.Writer, results []skill.LintResult, color bool) {
+	for _, res := range results {
+		if len(res.Findings) == 0 {
+			label := "ok"
+			if color {
+				label = "\x1b[32mok\x1b[0m"
+			}
+			_, _ = fmt.Fprintf(w, "%s: %s\n", res.Path, label)
+			continue
+		}
+		noun := "findings"
+		if len(res.Findings) == 1 {
+			noun = "finding"
+		}
+		_, _ = fmt.Fprintf(w, "%s: %d %s\n", res.Path, len(res.Findings), noun)
+		for _, f := range res.Findings {
+			label := "warning"
+			if color {
+				label = "\x1b[33mwarning\x1b[0m"
+			}
+			_, _ = fmt.Fprintf(w, "  %s [%s] (%s): %s (%s)\n", label, f.Code, f.Confidence, f.Message, f.Evidence)
+		}
+	}
+}
+
 func colorEnabled(opts *Options, noColor bool) bool {
 	if noColor {
 		return false
@@ -273,19 +421,21 @@ func writeHuman(w io.Writer, results []skill.Result, color bool) {
 }
 
 func printConciseHelp(w io.Writer) {
-	_, _ = fmt.Fprint(w, `skillcheck validates Agent Skills directories against the agentskills.io specification.
+	_, _ = fmt.Fprint(w, `skillcheck validates and lints Agent Skills directories against the agentskills.io specification.
 
 Usage:
   skillcheck validate <path>...
+  skillcheck lint <path>...
 
 Examples:
   skillcheck validate ./my-skill
-  skillcheck validate --json ./skill-a ./skill-b
+  skillcheck lint --strict ./my-skill
 
 Flags:
   --json        Output machine-readable JSON
   -q, --quiet   Suppress human-readable stdout output
   --no-color    Disable color output
+  --strict      Exit 1 if lint findings (lint only)
   -h, --help    Show help
   --version     Show version
 

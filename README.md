@@ -6,6 +6,8 @@
 
 Hard specification requirements are reported as **errors** and fail validation. Selected
 objective recommendations are reported as **warnings** and never fail validation.
+`skillcheck lint` is a separate advisory heuristic layer for softer authoring guidance;
+it never changes `validate` output or exit codes.
 
 ## Tooling (mise)
 
@@ -43,14 +45,19 @@ skillcheck validate ./my-skill
 skillcheck validate ./skill-a ./skill-b
 skillcheck validate --json ./my-skill
 skillcheck validate -q ./my-skill
+skillcheck lint ./my-skill
+skillcheck lint --strict ./my-skill
+skillcheck lint --json ./my-skill
 skillcheck --help
 skillcheck validate --help
+skillcheck lint --help
 skillcheck --version
 ```
 
 Each positional path must be a skill directory containing a `SKILL.md` file. Paths are
-validated in argument order. There is no recursive discovery, no stdin input, and no
-direct `SKILL.md` file-path argument.
+processed in argument order. There is no recursive discovery, no stdin input, and no
+direct `SKILL.md` file-path argument. `validate` checks spec compliance; `lint` requires
+a parseable `SKILL.md` and emits advisory heuristic findings.
 
 ### Flags
 
@@ -59,11 +66,13 @@ direct `SKILL.md` file-path argument.
 | `--json` | Print one machine-readable JSON document to stdout (disables human output and color). |
 | `-q`, `--quiet` | Suppress all human-readable stdout output; exit code and stderr usage errors remain. Does not suppress `--json`. |
 | `--no-color` | Disable color output. |
-| `-h`, `--help` | Show help. Works on the root command and `validate`, and ignores other arguments. |
+| `--strict` | Lint only: exit `1` when any lint finding is emitted. |
+| `-h`, `--help` | Show help. Works on the root command, `validate`, and `lint`, and ignores other arguments. |
 | `--version` | Print `skillcheck 0.1.0` and exit `0` (root flag). |
 
-Flags are order-independent relative to the subcommand and positional arguments. `--`
-terminates flag parsing.
+Persistent flags (`--json`, `-q/--quiet`, `--no-color`) are order-independent relative
+to the subcommand and positional arguments. `--strict` and positional arguments are
+order-independent after the `lint` subcommand. `--` terminates flag parsing.
 
 Color is enabled only when all of the following hold: `--no-color` is absent,
 `NO_COLOR` is unset/empty, `FORCE_COLOR` is unset/empty/`0` **or** stdout is a TTY
@@ -71,12 +80,23 @@ with `TERM != dumb`. JSON output is never colored. Help/version output is never 
 
 ## Exit codes
 
+### `validate`
+
 | Code | Meaning |
 |------|---------|
 | `0` | All supplied paths are valid (warnings allowed). |
 | `1` | One or more **validation failures** (invalid skill content), and no I/O failures. |
 | `2` | Usage error (unknown command, unknown flag, missing required path argument) or unexpected internal CLI error. |
 | `3` | One or more **I/O failures** (path missing, path not a directory, `SKILL.md` unreadable), even if validation failures also occurred. |
+
+### `lint`
+
+| Code | Meaning |
+|------|---------|
+| `0` | Lint ran successfully; findings are allowed without `--strict`. |
+| `1` | `--strict` was passed and at least one finding was emitted. |
+| `2` | Usage error (unknown command/flag, missing path argument). |
+| `3` | One or more prerequisite/I/O failures (path missing, not a directory, `SKILL.md` missing or unparseable), taking precedence over `--strict` exit `1`. |
 
 Help and version requests exit `0`. `skillcheck` with no arguments prints concise help
 to stdout and exits `2`.
@@ -247,19 +267,116 @@ traversed depth-first. A reference from a referenced file warns
 stops). Non-Markdown targets are not parsed or traversed. Each referenced Markdown file
 is parsed once for size warnings; unreadable referenced files are skipped.
 
+## Lint output
+
+Lint findings are advisory and separate from validation. Lint requires a parseable
+`SKILL.md` (same frontmatter framing/YAML parser as `validate`); field-level validation
+errors do not block linting. Missing/unparseable paths print an error to stderr, are
+omitted from results, and cause exit `3`.
+
+### Lint human output
+
+```text
+my-skill: ok
+bad-skill: 2 findings
+  warning [description-too-short] (medium): description is 6 characters; aim for at least 40 characters describing what the skill does and when to use it (description: "Helps.")
+  warning [body-empty] (high): SKILL.md body is empty; add instructions for the agent (body is empty)
+```
+
+- Per path: `<path>: ok`, `<path>: 1 finding`, or `<path>: N findings`.
+- Each finding: `  warning [<code>] (<confidence>): <message> (<evidence>)`.
+- `-q`/`--quiet` suppresses human stdout; exit codes and stderr errors remain.
+
+### Lint JSON output (`--json`)
+
+Exactly one JSON object followed by a newline:
+
+```json
+{
+  "results": [
+    {
+      "path": "my-skill",
+      "findings": [
+        {"code": "description-too-short", "message": "...", "confidence": "medium", "evidence": "description: \"Helps.\""}
+      ]
+    }
+  ]
+}
+```
+
+`findings` is always an array (`[]` when empty). Results preserve argument order;
+prerequisite-failed paths are omitted. JSON is never colored and is unaffected by `-q`.
+Color applies only to human labels (`ok`, `warning`) under the same rules as `validate`.
+
+### Lint heuristics
+
+All lint findings have `confidence` (`high`, `medium`, `low`) and non-empty `evidence`.
+Findings are ordered: description, body, scripts (sorted path), reference focus (DFS
+document order); duplicate `(code, evidence)` findings are emitted once.
+
+#### Description quality
+
+Applied only when `description` is a present non-whitespace string. Evidence is
+`description: "<value>"`, truncated to the first 80 code points plus `...`.
+
+| Code | Confidence | Rule |
+|------|------------|------|
+| `description-too-short` | medium | Trimmed description is under 40 characters. |
+| `description-missing-when` | medium | Description lacks any of `when`, `whenever`, `use this skill`, `use for`, `use to`, `trigger`. |
+| `description-not-imperative` | low | Description starts with `this skill`, `a skill`, `the skill`, `it `, `helps`, `provides`, `allows`, or `enables`. |
+
+#### Body structure
+
+| Code | Confidence | Rule |
+|------|------------|------|
+| `body-empty` | high | Body is empty/whitespace-only; other body heuristics are skipped. |
+| `body-missing-headings` | low | Non-empty body has no Markdown heading. |
+| `body-missing-steps` | medium | No ordered list and no heading containing `step`, `workflow`, `procedure`, `instructions`, or `how to`. |
+| `body-missing-examples` | medium | No fenced/indented code block and no `example`, `e.g.`, `sample`, or `demo`. |
+| `body-missing-edge-cases` | low | No `edge case`, `error`, `troubleshoot`, `common issue`, `gotcha`, `limitation`, `failure`, or `fallback`. |
+
+#### Script hygiene
+
+Scope: regular files under `scripts/` recursively, sorted by relative path. Missing
+`scripts/` produces no findings. Known script extensions: `.sh`, `.bash`, `.zsh`, `.py`,
+`.js`, `.mjs`, `.ts`, `.rb`, `.pl`, `.ps1`. Shell scripts are `.sh`/`.bash`/`.zsh` or
+files whose shebang contains `sh`/`bash`/`zsh`. On Windows, executable-bit checks are
+skipped. Unreadable files skip content rules.
+
+| Code | Confidence | Rule |
+|------|------------|------|
+| `script-not-executable` | high | Regular file under `scripts/` has no execute bit. |
+| `script-missing-shebang` | high | Known script extension (except `.ps1`) without a first-line `#!`. |
+| `script-shell-missing-error-handling` | low | Shell script lacks `set -e` and `set -o errexit`. |
+| `script-missing-usage` | low | Known script extension lacks `usage` and `--help`. |
+
+#### Reference focus
+
+Traverses existing local `.md`/`.markdown` files inside the skill root reachable from
+`SKILL.md` using the same extraction/traversal rules as `validate`; each file is parsed
+once, cycles stop, non-Markdown targets are skipped. Size/chain warnings remain in
+`validate`.
+
+| Code | Confidence | Rule |
+|------|------------|------|
+| `reference-file-no-headings` | low | Non-empty referenced Markdown file has no Markdown heading. |
+| `reference-file-many-sections` | low | Referenced Markdown file has more than 8 level-1/2 headings. |
+
 ## Non-goals
 
-- Judging skill effectiveness or subjective description quality beyond the spec.
-- Auto-fixing skills, network calls, remote registries, LLM evaluation, web docs.
+- Judging skill effectiveness or subjective description quality beyond the spec and
+  heuristic lint checks.
+- LLM/network review, auto-fixing skills, remote registries, web docs.
+- License linting/validation (only `license-type` validation exists).
 - Recursive skill discovery, stdin validation, or direct `SKILL.md` file arguments.
 - Interactive prompts, progress UI, or a pager.
-- Subjective recommendations: description "what and when" phrasing, recommended body
-  sections, script quality, and whether `compatibility` is necessary.
+- Subjective recommendations not covered by heuristics: whether `compatibility` is
+  necessary, whether reference content is truly focused, and script semantic quality.
 - UTF-8 BOM stripping, NFKC normalization, or metadata value coercion.
 
 ## Development
 
 Tests are requirement-driven (TDD): test names reference requirement/acceptance IDs and
-assert observable behavior at the validator/CLI boundaries. See `docs/spec/` for the
+assert observable behavior at the validator/lint/CLI boundaries. See `docs/spec/` for the
 intent brief, clarification log, behavioral specification, context map, implementation
 plan, and audit log.

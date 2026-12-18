@@ -269,3 +269,65 @@
 - `mise exec -- golangci-lint run`
 - `mise run test && mise run lint && mise run build`
 - `git status --porcelain` inventory check
+
+---
+
+## Follow-up 3 — heuristic lint layer (`skillcheck lint`)
+
+**Scope:** add a separate advisory heuristic layer as the `lint` command. `validate` remains unchanged (output, codes, exit codes, tests). License linting/validation is excluded.
+
+**Declared file scope:**
+- `internal/skill/lint.go` (new)
+- `internal/skill/lint_test.go` (new)
+- `internal/cli/run.go`
+- `internal/cli/run_test.go`
+- `README.md`
+- `docs/spec/{behavioral-spec,clarification-log,context-map,plan,audit-log}.md`
+
+### Task L-A — Lint core heuristics and prerequisites (L1–L6)
+
+**Tests first (`internal/skill/lint_test.go`, must fail before implementation):**
+- `TestL1_Lint_Prerequisites`: missing path, file path, missing SKILL.md, unparseable frontmatter produce `InputError`; parseable skill with field validation errors still lints; missing/empty description skips description rules.
+- `TestL2_Lint_FindingModel_Dedupe`: findings have non-empty code/message/confidence/evidence; deterministic order; duplicate `(code,evidence)` emitted once.
+- `TestL3_Description_TooShort`: 39/40 character boundary; evidence truncation at 80 runes.
+- `TestL3_Description_MissingWhen`: descriptions with/without cues (`use when`, `when`, `use this skill`, etc.).
+- `TestL3_Description_NotImperative`: non-imperative prefixes warn; imperative descriptions do not.
+- `TestL4_Body_Empty`: empty/whitespace body emits only `body-empty`.
+- `TestL4_Body_MissingHeadings`: heading/no-heading cases (ATX and setext).
+- `TestL4_Body_MissingSteps`: ordered list or step-like heading suppresses warning; plain prose warns.
+- `TestL4_Body_MissingExamples`: code block or example keywords suppress warning.
+- `TestL4_Body_MissingEdgeCases`: edge-case/error keywords suppress warning.
+- `TestL5_Scripts_ExecutableBit`: non-executable warns; executable no warning; Windows skip assumption.
+- `TestL5_Scripts_Shebang`: known script extension missing shebang warns; `.ps1` excluded; present shebang passes.
+- `TestL5_Scripts_ShellErrorHandling`: shell script with/without `set -e` / `set -o errexit`; non-shell ignored.
+- `TestL5_Scripts_Usage`: missing/present `usage` / `--help`; sorted file order; missing `scripts/` produces none; unreadable skipped.
+- `TestL6_ReferenceFocus_NoHeadings`: referenced Markdown with/without headings; empty referenced file no warning; nested traversal; non-Markdown skipped.
+- `TestL6_ReferenceFocus_ManySections`: 8/9 level-1/2 sections boundary; level-3 headings ignored; diamond/cycle safe.
+
+**Implementation:** `internal/skill/lint.go` with `Lint(path string) LintResult`, `LintFinding{Code, Message, Confidence, Evidence}`, shared parser/reference helpers; goldmark AST helpers for headings/code blocks/ordered lists.
+
+### Task L-B — Lint CLI and output (L7–L8)
+
+**Tests first (`internal/cli/run_test.go`, must fail before implementation):**
+- `TestL7_Lint_ExitCodes`: default 0 with findings; `--strict` 1 with findings; `--strict` 0 without findings; prerequisite failure 3; 3 beats strict 1; usage 2.
+- `TestL8_Lint_HumanOutput_ExactFormat`: `<path>: ok`, `1 finding`, `N findings`, indented warning line with code/confidence/message/evidence.
+- `TestL8_Lint_JSONOutput_Schema`: dedicated `{results:[{path,findings:[{code,message,confidence,evidence}]}]}`, arrays, no ANSI, one line + newline, input-failed paths omitted.
+- `TestL8_Lint_QuietAndColor`: `-q` suppresses human stdout but not JSON; FORCE_COLOR/NO_COLOR/--no-color behavior.
+- `TestL8_Lint_Help`: `lint --help`, `lint -h`, `help lint`, root help lists `lint`; content includes flags/exit codes/URL.
+- `TestL8_Lint_FlagsOrderIndependent`: `lint path --strict`, `lint --strict path`, persistent flags before/after subcommand.
+- `TestL8_Lint_ValidateUnchanged`: `validate` still emits only validation behavior (regression check).
+
+**Implementation:** add `newLintCmd`, lint flag `--strict`, human/JSON renderers, help, root command registration; keep validate path untouched.
+
+### Task L-C — Docs and verification
+
+- Update `README.md` with `lint` usage, flags, exit codes, human/JSON schema, all lint codes/confidence/evidence, thresholds, non-goals (license linting excluded).
+- Update `docs/spec/audit-log.md` with approvals, TDD evidence, inventory, verification, measurements.
+
+**Verification commands:**
+- `mise exec -- go test ./...`
+- `mise exec -- go vet ./...`
+- `mise exec -- go build ./...`
+- `mise exec -- golangci-lint run`
+- `mise run test && mise run lint && mise run build`
+- `git status --porcelain`

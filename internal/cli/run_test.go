@@ -693,11 +693,338 @@ func TestR17_README_CoversRequiredTopics(t *testing.T) {
 		"reference-cycle",
 		"reference-file-too-many-lines",
 		"reference-file-too-many-tokens",
+		"skillcheck lint",
+		"--strict",
+		"description-too-short",
+		"body-missing-steps",
+		"script-not-executable",
+		"reference-file-no-headings",
+		"confidence",
+		"evidence",
 		"Non-goals",
 		"agentskills.io",
 	} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("README.md missing %q", want)
 		}
+	}
+}
+
+// --- L7/L8: lint command ---
+
+const cleanLintMD = "---\nname: my-skill\ndescription: \"Extract PDF text and fill forms. Use when handling PDFs.\"\n---\n# Steps\n1. Run the tool.\n```sh\necho ok\n```\nHandle errors gracefully.\n"
+
+func makeCleanLintSkill(t *testing.T, name string) string {
+	t.Helper()
+	dir := makeSkillDir(t, name)
+	content := strings.ReplaceAll(cleanLintMD, "name: my-skill", "name: "+name)
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func makeBodyEmptyLintSkill(t *testing.T, name string) string {
+	t.Helper()
+	dir := makeSkillDir(t, name)
+	content := "---\nname: " + name + "\ndescription: \"Extract PDF text and fill forms. Use when handling PDFs.\"\n---\n"
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func makeManyFindingsLintSkill(t *testing.T, name string) string {
+	t.Helper()
+	dir := makeSkillDir(t, name)
+	content := "---\nname: " + name + "\ndescription: \"Extract PDF text and fill forms. Use when handling PDFs.\"\n---\nplain body\n"
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestL7_Lint_ExitCodes(t *testing.T) {
+	clean := makeCleanLintSkill(t, "clean-skill")
+	bad := makeManyFindingsLintSkill(t, "bad-skill")
+	missing := filepath.Join(t.TempDir(), "does-not-exist")
+
+	cases := []struct {
+		name string
+		args []string
+		want int
+	}{
+		{"clean default", []string{"lint", clean}, 0},
+		{"findings default advisory", []string{"lint", bad}, 0},
+		{"strict clean", []string{"lint", "--strict", clean}, 0},
+		{"strict findings", []string{"lint", "--strict", bad}, 1},
+		{"prerequisite missing", []string{"lint", missing}, 3},
+		{"input error beats strict", []string{"lint", "--strict", missing, bad}, 3},
+		{"usage missing paths", []string{"lint"}, 2},
+		{"usage unknown flag", []string{"lint", "--bogus", clean}, 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := run(t, tc.args, nil, false)
+			if res.code != tc.want {
+				t.Fatalf("args %v: expected exit %d, got %d (stdout=%q stderr=%q)", tc.args, tc.want, res.code, res.stdout, res.stderr)
+			}
+		})
+	}
+}
+
+func TestL8_Lint_HumanOutput_ExactFormat(t *testing.T) {
+	clean := makeCleanLintSkill(t, "clean-skill")
+	one := makeBodyEmptyLintSkill(t, "one-finding")
+	many := makeManyFindingsLintSkill(t, "many-findings")
+
+	cleanRes := run(t, []string{"lint", clean}, nil, false)
+	if cleanRes.code != 0 || cleanRes.stderr != "" {
+		t.Fatalf("clean lint: code=%d stderr=%q", cleanRes.code, cleanRes.stderr)
+	}
+	if cleanRes.stdout != clean+": ok\n" {
+		t.Fatalf("unexpected clean human output: %q", cleanRes.stdout)
+	}
+
+	oneRes := run(t, []string{"lint", one}, nil, false)
+	wantOne := one + ": 1 finding\n" +
+		"  warning [body-empty] (high): SKILL.md body is empty; add instructions for the agent (body is empty)\n"
+	if oneRes.stdout != wantOne {
+		t.Fatalf("unexpected one-finding output:\nwant %q\ngot  %q", wantOne, oneRes.stdout)
+	}
+
+	manyRes := run(t, []string{"lint", many}, nil, false)
+	if !strings.HasPrefix(manyRes.stdout, many+": 4 findings\n") {
+		t.Fatalf("expected 4 findings header, got %q", manyRes.stdout)
+	}
+	for _, want := range []string{
+		"  warning [body-missing-headings] (low):",
+		"  warning [body-missing-steps] (medium):",
+		"  warning [body-missing-examples] (medium):",
+		"  warning [body-missing-edge-cases] (low):",
+	} {
+		if !strings.Contains(manyRes.stdout, want) {
+			t.Fatalf("output missing %q:\n%s", want, manyRes.stdout)
+		}
+	}
+}
+
+func TestL8_Lint_JSONOutput_Schema(t *testing.T) {
+	clean := makeCleanLintSkill(t, "clean-skill")
+	one := makeBodyEmptyLintSkill(t, "one-finding")
+
+	res := run(t, []string{"lint", "--json", clean, one}, nil, false)
+	if res.code != 0 {
+		t.Fatalf("expected exit 0, got %d", res.code)
+	}
+	if res.stderr != "" {
+		t.Fatalf("expected empty stderr, got %q", res.stderr)
+	}
+	if !strings.HasSuffix(res.stdout, "\n") {
+		t.Fatal("JSON output must end with newline")
+	}
+	if strings.Contains(res.stdout, "\x1b[") {
+		t.Fatalf("JSON output must not contain ANSI: %q", res.stdout)
+	}
+	if strings.Contains(res.stdout, "warning [") {
+		t.Fatalf("JSON output must not contain human output: %q", res.stdout)
+	}
+
+	var doc struct {
+		Results []struct {
+			Path     string `json:"path"`
+			Findings []struct {
+				Code       string `json:"code"`
+				Message    string `json:"message"`
+				Confidence string `json:"confidence"`
+				Evidence   string `json:"evidence"`
+			} `json:"findings"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal([]byte(res.stdout), &doc); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, res.stdout)
+	}
+	if len(doc.Results) != 2 {
+		t.Fatalf("expected 2 results, got %d", len(doc.Results))
+	}
+	if doc.Results[0].Path != clean || doc.Results[0].Findings == nil || len(doc.Results[0].Findings) != 0 {
+		t.Fatalf("unexpected clean result: %+v", doc.Results[0])
+	}
+	if !strings.Contains(res.stdout, `"findings":[]`) {
+		t.Fatalf("findings must be empty array, got %s", res.stdout)
+	}
+	if doc.Results[1].Path != one || len(doc.Results[1].Findings) != 1 {
+		t.Fatalf("unexpected one-finding result: %+v", doc.Results[1])
+	}
+	f := doc.Results[1].Findings[0]
+	if f.Code != "body-empty" || f.Message == "" || f.Confidence != "high" || f.Evidence != "body is empty" {
+		t.Fatalf("unexpected finding: %+v", f)
+	}
+}
+
+func TestL8_Lint_JSONInputErrorOmitsFailedPath(t *testing.T) {
+	clean := makeCleanLintSkill(t, "clean-skill")
+	missing := filepath.Join(t.TempDir(), "does-not-exist")
+
+	res := run(t, []string{"lint", "--json", missing, clean}, nil, false)
+	if res.code != 3 {
+		t.Fatalf("expected exit 3, got %d", res.code)
+	}
+	if !strings.Contains(res.stderr, "error:") || !strings.Contains(res.stderr, "does not exist") {
+		t.Fatalf("expected stderr input error, got %q", res.stderr)
+	}
+	var doc struct {
+		Results []struct {
+			Path string `json:"path"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal([]byte(res.stdout), &doc); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, res.stdout)
+	}
+	if len(doc.Results) != 1 || doc.Results[0].Path != clean {
+		t.Fatalf("expected only clean result, got %+v", doc.Results)
+	}
+}
+
+func TestL8_Lint_QuietAndColor(t *testing.T) {
+	clean := makeCleanLintSkill(t, "clean-skill")
+	bad := makeManyFindingsLintSkill(t, "bad-skill")
+
+	t.Run("quiet suppresses human stdout", func(t *testing.T) {
+		res := run(t, []string{"lint", "-q", bad}, nil, false)
+		if res.code != 0 || res.stdout != "" || res.stderr != "" {
+			t.Fatalf("unexpected quiet result: %+v", res)
+		}
+		strict := run(t, []string{"lint", "--strict", "-q", bad}, nil, false)
+		if strict.code != 1 || strict.stdout != "" {
+			t.Fatalf("unexpected quiet strict result: %+v", strict)
+		}
+	})
+	t.Run("quiet does not suppress json", func(t *testing.T) {
+		res := run(t, []string{"lint", "--json", "-q", clean}, nil, false)
+		if res.code != 0 {
+			t.Fatalf("expected exit 0, got %d", res.code)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal([]byte(res.stdout), &doc); err != nil {
+			t.Fatalf("expected JSON, got %q", res.stdout)
+		}
+	})
+	t.Run("color detection", func(t *testing.T) {
+		forced := run(t, []string{"lint", clean}, map[string]string{"FORCE_COLOR": "1"}, false)
+		if !strings.Contains(forced.stdout, "\x1b[") {
+			t.Fatalf("FORCE_COLOR should enable lint color: %q", forced.stdout)
+		}
+		noColor := run(t, []string{"lint", clean}, map[string]string{"FORCE_COLOR": "1", "NO_COLOR": "1"}, false)
+		if strings.Contains(noColor.stdout, "\x1b[") {
+			t.Fatalf("NO_COLOR must disable lint color: %q", noColor.stdout)
+		}
+		flag := run(t, []string{"lint", "--no-color", clean}, map[string]string{"FORCE_COLOR": "1"}, false)
+		if strings.Contains(flag.stdout, "\x1b[") {
+			t.Fatalf("--no-color must disable lint color: %q", flag.stdout)
+		}
+		jsonColor := run(t, []string{"lint", "--json", clean}, map[string]string{"FORCE_COLOR": "1"}, true)
+		if strings.Contains(jsonColor.stdout, "\x1b[") {
+			t.Fatalf("lint JSON must never contain ANSI: %q", jsonColor.stdout)
+		}
+	})
+}
+
+func TestL8_Lint_Help(t *testing.T) {
+	for _, args := range [][]string{{"lint", "--help"}, {"lint", "-h"}, {"help", "lint"}} {
+		res := run(t, args, nil, false)
+		if res.code != 0 {
+			t.Fatalf("args %v: expected exit 0, got %d", args, res.code)
+		}
+		if res.stderr != "" {
+			t.Fatalf("args %v: expected empty stderr, got %q", args, res.stderr)
+		}
+		for _, want := range []string{
+			"Usage:",
+			"skillcheck lint <path>...",
+			"Examples:",
+			"--strict",
+			"--json",
+			"--quiet",
+			"--no-color",
+			"--help",
+			"Exit codes",
+			"https://github.com/cwink/skillcheck",
+		} {
+			if !strings.Contains(res.stdout, want) {
+				t.Fatalf("args %v: lint help missing %q:\n%s", args, want, res.stdout)
+			}
+		}
+	}
+
+	rootHelp := run(t, []string{"--help"}, nil, false)
+	if !strings.Contains(rootHelp.stdout, "lint") {
+		t.Fatalf("root help should list lint command:\n%s", rootHelp.stdout)
+	}
+	concise := run(t, nil, nil, false)
+	if !strings.Contains(concise.stdout, "skillcheck lint <path>...") {
+		t.Fatalf("concise help should list lint usage:\n%s", concise.stdout)
+	}
+
+	missingHelp := run(t, []string{"lint", "/definitely/missing", "--help"}, nil, false)
+	if missingHelp.code != 0 || missingHelp.stderr != "" || !strings.Contains(missingHelp.stdout, "Usage:") {
+		t.Fatalf("lint --help must ignore other args: %+v", missingHelp)
+	}
+}
+
+func TestL8_Lint_MissingPathsUsage(t *testing.T) {
+	res := run(t, []string{"lint"}, nil, false)
+	if res.code != 2 {
+		t.Fatalf("expected exit 2, got %d", res.code)
+	}
+	if res.stdout != "" {
+		t.Fatalf("expected empty stdout, got %q", res.stdout)
+	}
+	for _, want := range []string{"error:", "at least one", "Usage:", "skillcheck lint <path>...", "skillcheck lint --help"} {
+		if !strings.Contains(res.stderr, want) {
+			t.Fatalf("stderr missing %q: %q", want, res.stderr)
+		}
+	}
+}
+
+func TestL8_Lint_FlagsOrderIndependent(t *testing.T) {
+	bad := makeManyFindingsLintSkill(t, "bad-skill")
+	clean := makeCleanLintSkill(t, "clean-skill")
+
+	for _, args := range [][]string{
+		{"lint", "--strict", bad},
+		{"lint", bad, "--strict"},
+	} {
+		res := run(t, args, nil, false)
+		if res.code != 1 {
+			t.Fatalf("args %v: expected exit 1, got %d", args, res.code)
+		}
+	}
+
+	before := run(t, []string{"--json", "lint", clean}, nil, false)
+	after := run(t, []string{"lint", clean, "--json"}, nil, false)
+	for name, res := range map[string]runResult{"before": before, "after": after} {
+		if res.code != 0 {
+			t.Fatalf("%s: expected exit 0, got %d (stderr=%q)", name, res.code, res.stderr)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal([]byte(res.stdout), &doc); err != nil {
+			t.Fatalf("%s: expected JSON, got %q", name, res.stdout)
+		}
+	}
+}
+
+func TestL8_Lint_ValidateUnchanged(t *testing.T) {
+	// This skill is valid for validate but has lint findings.
+	dir := makeBodyEmptyLintSkill(t, "my-skill")
+	res := run(t, []string{"validate", dir}, nil, false)
+	if res.code != 0 {
+		t.Fatalf("expected validate exit 0, got %d (stderr=%q)", res.code, res.stderr)
+	}
+	if res.stdout != dir+": valid\n" {
+		t.Fatalf("validate output must be unchanged, got %q", res.stdout)
+	}
+	if strings.Contains(res.stdout, "warning") || strings.Contains(res.stdout, "body-empty") {
+		t.Fatalf("validate must not emit lint findings: %q", res.stdout)
 	}
 }

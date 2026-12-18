@@ -18,6 +18,10 @@
 | Q14 | Ambiguity | How to extract references from code blocks? | Only fenced/indented code-block lines whose trimmed content is exactly one path-like token; ignore shell commands and Markdown link syntax inside code blocks. | Answered |
 | Q15 | Ambiguity | Nested reference chain and cycle semantics? | Traverse existing local Markdown files only; direct references are allowed; any reference from a referenced file warns `reference-chain-too-deep`; ancestor targets warn `reference-cycle` and stop; non-Markdown targets are not traversed. | Answered |
 | Q16 | Ambiguity | Referenced-file size thresholds? | Same as `SKILL.md`: ≥500 lines or ≥5000 estimated tokens (`reference-file-too-many-lines`, `reference-file-too-many-tokens`). | Answered |
+| Q17 | Ambiguity | How does `lint` relate to existing `validate` warnings? | Keep `validate` unchanged; `lint` adds heuristic checks only. | Answered |
+| Q18 | Incompleteness | Which heuristic rule groups? | Description quality, body structure, script hygiene, reference focus; license linting/validation left out. | Answered |
+| Q19 | Ambiguity | Lint exit codes? | Advisory by default (0 even with findings); `--strict` exits 1 on findings; usage 2; prerequisite/I/O 3. | Answered |
+| Q20 | Ambiguity | Lint output schema? | Dedicated lint schema: JSON `{results:[{path, findings:[{code,message,confidence,evidence}]}]}`; human `<path>: ok|N finding(s)` plus `warning [code] (confidence): message (evidence)`. | Answered |
 
 ## Assumptions (not asked, made explicit)
 
@@ -42,3 +46,10 @@
 | A17 | Referenced Markdown files are `.md` or `.markdown` (case-insensitive) existing inside the skill root; non-Markdown targets are never parsed. | Avoids parsing scripts/assets as Markdown. |
 | A18 | Unreadable referenced Markdown files are skipped without an additional warning. | Reading failures beyond missing targets are not specified; keeps traversal safe. |
 | A19 | Reference warning dedupe key is `(code, source, target)`; referenced-file size warnings are emitted once per file on first entry. | Deterministic and useful when multiple files reference the same target. |
+| A20 | Lint heuristic thresholds are fixed defaults in this version: description <40 chars, >8 level-1/2 sections, known script extension list, 80-rune evidence truncation. | Testable, deterministic first version; config can come later. |
+| A21 | Lint prerequisite failures (path/SKILL.md/parse) print to stderr, omit that path from results, continue other paths, and exit 3. Field-level validation errors do not block linting. | Lint needs a parseable document; keeps validation and lint responsibilities separate. |
+| A22 | Description heuristics are skipped when `description` is absent, non-string, empty, or whitespace-only. | Field validation owns missing/invalid description errors. |
+| A23 | Script heuristics scan all regular files under `scripts/` recursively; executable-bit check skipped on Windows; unreadable files skip content rules. | Matches scripts/ convention; safe read-only behavior. |
+| A24 | Reference focus reuses R10 extraction/traversal and does not duplicate size/chain warnings. | Keeps validate as the home for reference hygiene warnings. |
+| A25 | Empty/whitespace-only body emits only `body-empty` and skips other body-structure heuristics. | Avoids four noisy findings for an empty body. |
+| A26 | Lint findings dedupe by `(code, evidence)` within a path; order is description, body, scripts (sorted path), reference focus (DFS document order). | Deterministic output. |

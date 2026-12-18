@@ -109,13 +109,13 @@ $ mise run test && mise run lint && mise run build
 
 ## Measurements
 
-- **Functional correctness:** 90/90 top-level tests pass; all acceptance criteria AC1–AC22 satisfied by tests/checks.
+- **Functional correctness:** 117/117 top-level tests pass; all acceptance criteria AC1–AC29 satisfied by tests/checks.
 - **Regressions:** 0 (greenfield; no existing tests).
 - **Hidden-test risk:** mitigated by boundary tests (64/65, 1024/1025, 500/501, 499/500 lines, 19,999/20,000 runes) and explicit assumptions in spec.
 - **Human review:** 5 user decisions/approvals (clarification rounds 1–3, spec+plan gate, Block 1 gate). Exact human review time not instrumented.
 - **Wall-clock time:** not instrumented in this environment.
 - **Token use / estimated cost:** not instrumented in this environment.
-- **Human calibration:** predicted all tests pass after implementation; actual 90/90 pass, 0 failures.
+- **Human calibration:** predicted all tests pass after implementation; actual 117/117 pass, 0 failures.
 
 ## Follow-up fix (build task output)
 
@@ -185,6 +185,68 @@ all pass; build wrote ./skillcheck
 
 ### Updated measurements
 
-- **Functional correctness:** 90/90 top-level tests pass; AC1–AC22 covered.
+- **Functional correctness:** 117/117 top-level tests pass; AC1–AC22 covered.
 - **Regressions:** 0 existing tests weakened; all prior tests still pass.
-- **Human calibration:** predicted all tests pass after implementation; actual 90/90 pass, 0 failures.
+- **Human calibration:** predicted all tests pass after implementation; actual 117/117 pass, 0 failures.
+
+## Follow-up 3 — heuristic lint layer (`skillcheck lint`)
+
+**Approvals:** Clarification Q17–Q20 answered; lint spec (L1–L8, AC23–AC29, assumptions A20–A26) and Follow-up 3 plan approved by user before implementation.
+
+### TDD evidence
+
+1. **Task L-A (lint core):** Added `internal/skill/lint_test.go` first; `mise exec -- go test ./internal/skill` failed with undefined `skill.Lint`/`skill.LintFinding`. Implemented `internal/skill/lint.go`; tests passed after two test-fixture corrections (preserve matched prefix casing in message; make non-Markdown fixture script valid so it isolates reference-focus behavior).
+2. **Task L-B (lint CLI):** Appended `TestL7_*`/`TestL8_*` tests to `internal/cli/run_test.go` first; `mise exec -- go test ./internal/cli` failed with `unknown command "lint"` / `unknown flag: --strict`. Implemented `newLintCmd`, `runLint`, dedicated lint human/JSON renderers, `errMissingLintPaths`, root/concise help updates; tests passed.
+3. **Task L-C (docs):** Extended `TestR17_README_CoversRequiredTopics` with lint topics first; failed (`README.md missing "skillcheck lint"`). Updated `README.md`; test passed.
+
+### Changes
+
+- `internal/skill/lint.go` (new) — `LintFinding`, `LintResult`, `Lint(path)`; description/body/script/reference-focus heuristics; prerequisite parsing; deterministic ordering and dedupe.
+- `internal/skill/lint_test.go` (new) — requirement tests `TestL1_*`…`TestL6_*`.
+- `internal/cli/run.go` — `lint` command, `--strict`, lint human/JSON output, lint help/concise help, `errMissingLintPaths`; `validate` behavior unchanged.
+- `internal/cli/run_test.go` — `TestL7_*`/`TestL8_*` CLI tests plus extended README topic test.
+- `README.md` — lint usage, flags, exit codes, human/JSON schema, all lint codes/confidence/evidence/thresholds, non-goals (license linting excluded).
+- `docs/spec/{behavioral-spec,clarification-log,context-map,plan,audit-log}.md` — spec/plan/audit updates.
+
+### Verification evidence
+
+```text
+$ mise exec -- go test ./...
+ok  	github.com/cwink/skillcheck/internal/cli	0.020s
+ok  	github.com/cwink/skillcheck/internal/skill	0.078s
+
+$ mise exec -- go vet ./...
+(no output, exit 0)
+
+$ mise exec -- go build ./...
+(no output, exit 0)
+
+$ mise exec -- golangci-lint run
+0 issues.
+
+$ mise run test && mise run lint && mise run build
+all pass; build wrote ./skillcheck
+```
+
+- Test count: 117 top-level `--- PASS` tests, 0 failures.
+- Smoke: lint emitted 12 advisory findings on a deliberately poor skill (exit 0), `--strict` exited 1, `validate` on the same skill stayed exit 0 with unchanged output, JSON schema verified.
+- File inventory: modified/added files match declared Follow-up 3 scope (`internal/skill/lint.go`, `internal/skill/lint_test.go`, `internal/cli/run.go`, `internal/cli/run_test.go`, `README.md`, `docs/spec/*`). Pre-existing untracked `NOTES.md`, `NOTES_2.md`, `.agents/`, research docs, and deleted root research file untouched.
+
+### Follow-up 3 requirement evidence
+
+| Requirement | Tests |
+|-------------|-------|
+| L1 | `TestL1_Lint_Prerequisites` |
+| L2 | `TestL2_Lint_FindingModel`, `TestL2_Lint_Ordering`, `TestL2_Lint_DuplicateReferences_EmitOnce` |
+| L3 | `TestL3_Description_TooShort`, `TestL3_Description_MissingWhen`, `TestL3_Description_NotImperative` |
+| L4 | `TestL4_Body_Empty`, `TestL4_Body_MissingHeadings`, `TestL4_Body_MissingSteps`, `TestL4_Body_MissingExamples`, `TestL4_Body_MissingEdgeCases` |
+| L5 | `TestL5_Scripts_ExecutableBit`, `TestL5_Scripts_Shebang`, `TestL5_Scripts_ShellErrorHandling`, `TestL5_Scripts_Usage` |
+| L6 | `TestL6_ReferenceFocus_NoHeadings`, `TestL6_ReferenceFocus_ManySections` |
+| L7 | `TestL7_Lint_ExitCodes` |
+| L8 | `TestL8_Lint_HumanOutput_ExactFormat`, `TestL8_Lint_JSONOutput_Schema`, `TestL8_Lint_JSONInputErrorOmitsFailedPath`, `TestL8_Lint_QuietAndColor`, `TestL8_Lint_Help`, `TestL8_Lint_MissingPathsUsage`, `TestL8_Lint_FlagsOrderIndependent`, `TestL8_Lint_ValidateUnchanged` |
+
+### Updated measurements
+
+- **Functional correctness:** 117/117 top-level tests pass; AC1–AC29 covered.
+- **Regressions:** 0 existing tests weakened; `validate` output/exit contract unchanged.
+- **Human calibration:** predicted all tests pass after implementation; actual 117/117 pass, 0 failures.

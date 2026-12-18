@@ -40,8 +40,10 @@
 | `internal/skill/references.go` | `validateWarnings`, Markdown extraction, chain traversal | CommonMark AST reference extraction (links, reference links, autolinks, HTML, inline code, code blocks); nested chain/cycle traversal; referenced-file size warnings; dedupe | R10.3–R10.7 |
 | `internal/skill/validate_test.go` | requirement tests `TestR1_*`…`TestR10_*` | Fail-to-pass acceptance tests for validator behavior (updated R9/R10 line rules) | AC1–AC11, AC18 |
 | `internal/skill/references_test.go` | requirement tests `TestR10_Reference_*` | Markdown extraction, chain/cycle, and referenced-file size tests | AC11, AC21, AC22 |
-| `internal/cli/run.go` | `Run(args []string, opts Options) int` | Command dispatch, help/version, flags, human/JSON output, color/quiet, exit-code aggregation | R11–R15 |
-| `internal/cli/run_test.go` | requirement tests `TestR11_*`…`TestR15_*` | Fail-to-pass acceptance tests for CLI behavior | AC12–AC18 |
+| `internal/skill/lint.go` | `Lint(path string) LintResult`, `LintFinding` | Separate advisory heuristic layer: description, body structure, scripts, reference focus; shared parser/Markdown extraction | L1–L6 |
+| `internal/skill/lint_test.go` | requirement tests `TestL*_*` | Fail-to-pass acceptance tests for lint heuristics and prerequisites | AC23–AC28 |
+| `internal/cli/run.go` | `Run(args []string, opts Options) int` | Command dispatch, help/version, flags, human/JSON output, color/quiet, exit-code aggregation; add `lint` command and dedicated lint renderers | R11–R15, L7–L8 |
+| `internal/cli/run_test.go` | requirement tests `TestR11_*`…`TestR15_*`, `TestL*_*` | Fail-to-pass acceptance tests for CLI behavior (validate unchanged + lint command) | AC12–AC18, AC29 |
 | `cmd/skillcheck/main.go` | `main` | Wire `os.Args`, stdout/stderr, env, TTY detection into `cli.Run` | R13, R14 |
 | `README.md` | docs | Usage, exit codes, output contracts, rule/warning codes, non-goals | R17 |
 

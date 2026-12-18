@@ -1,8 +1,8 @@
 # Behavioral Specification — skillcheck
 
-**Scope:** `skillcheck` validates Agent Skills directories against the complete `agentskills.io` specification (hard requirements = errors; selected recommendations = warnings) and exposes a clig.dev-compliant CLI.
+**Scope:** `skillcheck` validates Agent Skills directories against the complete `agentskills.io` specification (hard requirements = errors; selected recommendations = warnings), provides a separate advisory heuristic lint layer via `skillcheck lint`, and exposes a clig.dev-compliant CLI.
 
-**Non-goals:** subjective skill-quality evaluation, auto-fix, network access, recursive discovery, stdin input, direct `SKILL.md` file arguments, interactive prompts, progress UI.
+**Non-goals:** subjective skill-quality evaluation, LLM/network review, auto-fix, license linting, network access, recursive skill discovery, stdin input, direct `SKILL.md` file arguments, interactive prompts, progress UI.
 
 ## Functional requirements
 
@@ -201,7 +201,96 @@
 
 ### R17 — Documentation
 
-- R17.1 `README.md` documents: what the tool is, mise-based build/test/lint commands, usage examples, exit codes, human/JSON output contracts, all validation rules/codes, warning codes, and non-goals.
+- R17.1 `README.md` documents: what the tool is, mise-based build/test/lint commands, usage examples, exit codes, human/JSON output contracts, all validation rules/codes, warning codes, lint rules/confidence/evidence schema, and non-goals.
+
+## Lint layer (heuristics; separate from validation)
+
+`skillcheck lint` is a separate advisory heuristic layer. It does not emit validation errors or change `validate` behavior, output, or exit codes.
+
+### L1 — Inputs and prerequisites
+
+- L1.1 `skillcheck lint` accepts one or more positional skill directory paths; input order is preserved. No recursive discovery or direct `SKILL.md` file arguments.
+- L1.2 Each path must exist, be a directory, contain a readable `SKILL.md`, and have parseable frontmatter framing/YAML mapping (same parser as `validate`). Field-level validation errors (e.g. name mismatch, missing description) do **not** block linting.
+- L1.3 A prerequisite failure prints `error: <message>` to stderr, omits that path from lint results, continues other paths, and causes exit `3`. Usage errors exit `2`.
+- L1.4 If `description` is absent, non-string, empty, or whitespace-only, description heuristics are skipped. All other heuristics still run on the parsed document.
+
+### L2 — Lint finding model
+
+- L2.1 Every finding has a stable kebab-case `code`, non-empty `message`, `confidence` (`high`, `medium`, or `low`), and non-empty `evidence`.
+- L2.2 Findings are advisory warnings only; there are no lint errors.
+- L2.3 Findings are deterministic and ordered by rule group: description, body, scripts, reference focus; within scripts by sorted skill-root-relative path; within reference focus by depth-first document order.
+- L2.4 Duplicate findings with the same `(code, evidence)` within a path are emitted once.
+
+### L3 — Description quality heuristics
+
+Apply only when L1.4 is satisfied (present non-whitespace string). Evidence is `description: "<value>"`, truncated to the first 80 Unicode code points followed by `...` when longer.
+
+- L3.1 `description-too-short` — trimmed description has fewer than 40 Unicode code points. Confidence: `medium`. Message states the length and 40-character threshold.
+- L3.2 `description-missing-when` — lowercased description contains none of `when`, `whenever`, `use this skill`, `use for`, `use to`, `trigger`. Confidence: `medium`. Message asks to describe when to use the skill.
+- L3.3 `description-not-imperative` — trimmed lowercased description starts with one of `this skill`, `a skill`, `the skill`, `it `, `helps`, `provides`, `allows`, `enables`. Confidence: `low`. Message suggests imperative phrasing and names the matched prefix.
+
+### L4 — Body structure heuristics
+
+- L4.1 If the body is empty or whitespace-only, emit only `body-empty` (confidence `high`, evidence `body is empty`) and skip L4.2–L4.5.
+- L4.2 `body-missing-headings` — non-empty body has no Markdown heading (ATX or setext). Confidence: `low`. Evidence: `body has no headings`.
+- L4.3 `body-missing-steps` — body has no ordered list and no heading whose text (case-insensitive) contains `step`, `workflow`, `procedure`, `instructions`, or `how to`. Confidence: `medium`. Evidence: `body: no step-like content`.
+- L4.4 `body-missing-examples` — body has no fenced/indented code block and lowercased body contains none of `example`, `e.g.`, `sample`, `demo`. Confidence: `medium`. Evidence: `body: no examples`.
+- L4.5 `body-missing-edge-cases` — lowercased body contains none of `edge case`, `error`, `troubleshoot`, `common issue`, `gotcha`, `limitation`, `failure`, `fallback`. Confidence: `low`. Evidence: `body: no edge-case guidance`.
+
+### L5 — Script hygiene heuristics
+
+Scope: regular files under `scripts/` recursively, sorted by skill-root-relative slash path. Missing `scripts/` produces no findings. Unreadable files are skipped for content rules; executable-bit rules still apply. On Windows, executable-bit checks are skipped.
+
+Known script extensions: `.sh`, `.bash`, `.zsh`, `.py`, `.js`, `.mjs`, `.ts`, `.rb`, `.pl`, `.ps1` (case-insensitive). Known shebang extensions exclude `.ps1`. A file is a shell script if its extension is `.sh`/`.bash`/`.zsh` or its first-line shebang contains `sh`, `bash`, or `zsh`.
+
+- L5.1 `script-not-executable` — regular file under `scripts/` has no execute bit (`mode & 0111 == 0`, non-Windows). Confidence: `high`. Evidence: relative path.
+- L5.2 `script-missing-shebang` — file has a known shebang extension and first line does not start with `#!`. Confidence: `high`. Evidence: relative path.
+- L5.3 `script-shell-missing-error-handling` — shell script content contains neither `set -e` nor `set -o errexit`. Confidence: `low`. Evidence: relative path.
+- L5.4 `script-missing-usage` — known script extension file lowercased content contains neither `usage` nor `--help`. Confidence: `low`. Evidence: relative path.
+- Rule order per file: L5.1, L5.2, L5.3, L5.4.
+
+### L6 — Reference focus heuristics
+
+Traverse existing local `.md`/`.markdown` files inside the skill root reachable from `SKILL.md` references using the same extraction/classification/traversal rules as R10.3–R10.4 (depth-first document order, each file once, cycles stop, non-Markdown targets skipped). No size/chain warnings are emitted by lint (those remain in `validate`).
+
+- L6.1 `reference-file-no-headings` — referenced Markdown file is non-empty and has no Markdown heading. Confidence: `low`. Evidence: relative path.
+- L6.2 `reference-file-many-sections` — referenced Markdown file has more than 8 headings of level 1 or 2. Confidence: `low`. Evidence: relative path.
+- Rule order per file: L6.1, L6.2.
+
+### L7 — Lint exit codes
+
+- `0`: lint ran successfully (findings allowed) without `--strict`.
+- `1`: `--strict` was passed and at least one finding was emitted.
+- `2`: usage error (unknown flag/command, missing path argument, invalid invocation).
+- `3`: one or more prerequisite/I/O failures (L1.3); takes precedence over `--strict` exit `1`.
+- Help and version requests exit `0`.
+
+### L8 — Lint CLI and output
+
+- L8.1 Command: `skillcheck lint <path>...`; flags: `--strict` (lint-local), `--json`, `-q/--quiet`, `--no-color`, `-h/--help`. `--strict` and positional args are order-independent after the `lint` subcommand.
+- L8.2 Human output per successfully linted path:
+  - no findings: `<path>: ok`;
+  - one finding: `<path>: 1 finding`;
+  - multiple findings: `<path>: N findings`;
+  - each finding: `  warning [<code>] (<confidence>): <message> (<evidence>)`.
+- L8.3 `--json` writes exactly one JSON object plus newline to stdout:
+  ```json
+  {
+    "results": [
+      {
+        "path": "my-skill",
+        "findings": [
+          {"code": "description-too-short", "message": "...", "confidence": "medium", "evidence": "description: \"Helps with PDFs.\""}
+        ]
+      }
+    ]
+  }
+  ```
+  `findings` is always an array (`[]` when empty). Results are in argument order; prerequisite-failed paths are omitted. No human output or ANSI in JSON. With `-q`, JSON is still printed.
+- L8.4 `-q/--quiet` suppresses human-readable stdout output; exit codes and stderr errors remain.
+- L8.5 Color applies only to human lint labels (`ok`, `warning`) under the same color-enable rules as R14.5; JSON/help/version are never colored.
+- L8.6 Help/version never lint files. `skillcheck help lint`, `skillcheck lint --help`, and `-h` show lint help including usage, examples, flags (`--strict`, `--json`, `-q/--quiet`, `--no-color`, `-h/--help`), exit codes, and support URL.
+- L8.7 Root help/concise help list the `lint` command. Unknown commands/flags follow the same clig.dev error behavior as R13.
 
 ## Behavioral obligations
 
@@ -258,7 +347,7 @@
 ## Non-functional requirements
 
 - **Performance:** validation is linear in `SKILL.md` size plus total traversed referenced Markdown size; each referenced Markdown file is parsed at most once; typical skill validates well under 100 ms; no network.
-- **Security:** never execute or source skill content/scripts; read-only; no shell invocation; reference stat/read confined to the skill root; no secrets/env beyond color variables.
+- **Security:** never execute or source skill content/scripts; read-only; no shell invocation; reference/script stat/read confined to the skill root; no secrets/env beyond color variables.
 - **Maintainability:** stable finding codes, deterministic ordering, pure validation boundary, requirement-linked tests, single documented output schema.
 - **Portability:** single static Go binary; LF/CRLF input; Linux/macOS/Windows path handling.
 - **CLI quality:** follows clig.dev basics: help on `-h`/`--help`, concise help on missing args, stdout/stderr separation, standard flag names, order-independent flags, `--` terminator, no catch-all/abbreviations, `NO_COLOR`/`TERM=dumb`/`--no-color` color handling, exit-code mapping, support URL in help.
@@ -289,10 +378,17 @@
 | AC18 | R15 | Messages include limits/values/both names/path; malformed inputs do not panic or print stack traces. |
 | AC19 | R16 | mise config pins tools and tasks; test/vet/lint/build commands succeed via mise. |
 | AC20 | R17 | README covers usage, exit codes, output contracts, rule/warning codes, non-goals. |
+| AC23 | L1, L7 | Lint prerequisites: parseable skill lints even with field errors; missing/unparseable path prints stderr error, omits result, exits 3; usage errors exit 2; multiple paths continue. |
+| AC24 | L2, L8 | Lint finding schema includes code/message/confidence/evidence; human and JSON formats exact; findings arrays; deterministic order; dedupe. |
+| AC25 | L3 | Description heuristics: too-short boundary 39/40, missing-when cue detection, non-imperative prefix detection, evidence truncation, skipped when description absent/empty. |
+| AC26 | L4 | Body heuristics: body-empty short-circuit; headings, steps, examples, edge cases missing/present cases. |
+| AC27 | L5 | Script heuristics: executable bit, shebang, shell error handling, usage; sorted files; known extensions; non-shell skip for L5.3; unreadable/missing scripts dir behavior. |
+| AC28 | L6 | Reference focus: referenced Markdown files with/without headings, >8 top-level sections boundary, nested traversal, non-Markdown skipped, cycles/diamonds safe. |
+| AC29 | L7, L8 | Lint CLI: `--strict` exit 1 on findings, default exit 0, input failure exit 3 precedence; help content; flags order-independent after lint; quiet/color/JSON behavior; validate unchanged. |
 
 ## Assumptions
 
-See `clarification-log.md` assumptions A1–A19.
+See `clarification-log.md` assumptions A1–A26.
 
 ## Glossary
 
@@ -313,3 +409,6 @@ See `clarification-log.md` assumptions A1–A19.
 - **Referenced Markdown file:** An existing local `.md`/`.markdown` file inside the skill root reached by a reference from `SKILL.md` or another referenced Markdown file.
 - **Reference chain:** The path of references from `SKILL.md` to a referenced file and, if present, onward to another file. Direct references are one level; references from a referenced file are second-hop chain edges.
 - **Reference cycle:** A reference whose target is any file already in the current ancestor chain, including `SKILL.md`.
+- **Lint finding:** An advisory heuristic result with `code`, `message`, `confidence` (`high|medium|low`), and `evidence`; never a validation error.
+- **Confidence:** Heuristic strength: `high` for mechanically strong checks (e.g. executable bit), `medium` for pattern-based checks, `low` for weak heuristics.
+- **Evidence:** Deterministic context string: quoted/truncated description, body marker, or skill-root-relative path.
