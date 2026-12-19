@@ -111,7 +111,7 @@ Key hard rules:
 ```
 
 - `id` required non-empty and unique; `query` required non-empty; `should_trigger` required boolean; optional `split` is exactly `train` or `validation`.
-- Provider flags/env match eval; no `--judge-model`, no cache. `--runs N` default `1`; `--pass-threshold T` default `0.5` (`0 < T <= 1`).
+- Provider flags/env/config match eval; no `--judge-model`, no cache. `--runs N` default `1`; `--pass-threshold T` default `0.5` (`0 < T <= 1`).
 - Each case runs N times; request is `POST /chat/completions` with `temperature: 0` and system prompt requiring strict JSON `{"trigger":true|false,"reason":"..."}`; user message is compact JSON `{"name","description","query"}`.
 - `trigger_rate = triggered runs / N`; positive cases pass when `trigger_rate >= T`, negative cases pass when `trigger_rate < T`.
 - Any run/provider/schema error makes the case error and exits `3` (precedence over `1`).
