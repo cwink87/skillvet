@@ -202,6 +202,37 @@
           "value": "(?i)regardless of wins|no case errors"
         }
       ]
+    },
+    {
+      "id": "llm-config-and-cache",
+      "prompt": "How do LLM commands load shared configuration, what is the connection-setting precedence, how are header environment references handled, which request fields and headers are rejected, and what makes review cache entries distinct? Answer concisely.",
+      "expected_output": "Use --llm-config <file> or SKILLVET_LLM_CONFIG to load strict JSON connection defaults, headers, request extensions, and exact-model overrides. Precedence is explicit flag > environment (including SKILLVET_LLM_TIMEOUT) > config > defaults; API keys stay in --api-key-file or SKILLVET_LLM_API_KEY. Header values expand $NAME, ${NAME}, and $$ fail-closed and never execute !command; body values are literal. Reserved request fields and sensitive headers are rejected before provider calls. Review cache keys include canonical effective headers and request extensions but exclude API keys, and old keys are ignored.",
+      "assertions": [
+        {
+          "type": "contains",
+          "value": "--llm-config"
+        },
+        {
+          "type": "contains",
+          "value": "SKILLVET_LLM_CONFIG"
+        },
+        {
+          "type": "contains",
+          "value": "SKILLVET_LLM_TIMEOUT"
+        },
+        {
+          "type": "regex",
+          "value": "(?i)reserved"
+        },
+        {
+          "type": "regex",
+          "value": "(?i)interpolat|\\$NAME"
+        },
+        {
+          "type": "regex",
+          "value": "(?i)cache key|cache-key"
+        }
+      ]
     }
   ]
 }

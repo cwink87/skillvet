@@ -58,3 +58,19 @@
 - TDD with requirement-driven tests; no unrelated CLI behavior changes.
 
 **Open questions:** None; answered in `clarification-log.md` (Q47–Q50).
+
+---
+
+## Follow-up 11 — LLM configuration and cache isolation (Phase 2)
+
+**Status:** Spec, plan, and implementation gate approved by user.
+
+**Idea:** Let CLI users configure provider-neutral connection defaults, headers, and request extensions from an explicit JSON file. Resolve flags and environment variables ahead of file values, safely expand header environment references, and isolate review cache entries by effective request settings.
+
+**Success:** All four LLM commands consume the same config and precedence rules; execution and judge model overrides reach the provider; invalid config fails before network access; cache reuse reflects effective headers and extensions; existing unconfigured behavior remains unchanged apart from intentional old-cache invalidation.
+
+**Non-goals:** Automatic config discovery, Pi imports, provider-specific logic, shell execution, request-body environment expansion, secrets in config, thinking-level support, or changes to validate/lint/audit.
+
+**Constraints:** Preserve existing command output and error contracts where possible; API keys remain in `--api-key-file` or `SKILLVET_LLM_API_KEY`; use TDD and approval gates.
+
+**Open questions:** None; decisions Q51–Q55 and assumptions A98 onward are recorded in `clarification-log.md`.

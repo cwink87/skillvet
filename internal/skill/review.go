@@ -20,6 +20,7 @@ import (
 
 const (
 	reviewPromptVersion  = "2"
+	reviewCacheVersion   = "customization-v1"
 	reviewMaxFileBytes   = 64 * 1024
 	reviewMaxTotalBytes  = 256 * 1024
 	reviewDefaultTimeout = 60 * time.Second
@@ -146,8 +147,16 @@ func Review(pathArg string, opts ReviewOptions) (res ReviewResult) {
 	}
 
 	baseURL := strings.TrimRight(strings.TrimSpace(opts.BaseURL), "/")
-
-	cacheKey := reviewCacheKey(opts.Model, baseURL, bundleJSON)
+	headers, request, err := resolveLLMRequestCustomization(opts.Customization, opts.Model)
+	if err != nil {
+		res.Error = err.Error()
+		return res
+	}
+	cacheKey, err := reviewCacheKey(opts.Model, baseURL, bundleJSON, headers, request)
+	if err != nil {
+		res.Error = fmt.Sprintf("build review cache key: %v", err)
+		return res
+	}
 	if !opts.NoCache && opts.CacheDir != "" {
 		if findings, ok := readReviewCache(opts.CacheDir, cacheKey); ok {
 			res.Findings = findings
@@ -399,16 +408,40 @@ func collectScriptFiles(skillDir string) []string {
 	return files
 }
 
-func reviewCacheKey(model, baseURL string, bundleJSON []byte) string {
+func reviewCacheKey(model, baseURL string, bundleJSON []byte, headers map[string]string, request map[string]any) (string, error) {
+	canonicalHeaders := make([][2]string, 0, len(headers))
+	for name, value := range headers {
+		canonicalHeaders = append(canonicalHeaders, [2]string{strings.ToLower(name), value})
+	}
+	sort.Slice(canonicalHeaders, func(i, j int) bool {
+		if canonicalHeaders[i][0] == canonicalHeaders[j][0] {
+			return canonicalHeaders[i][1] < canonicalHeaders[j][1]
+		}
+		return canonicalHeaders[i][0] < canonicalHeaders[j][0]
+	})
+	headerJSON, err := json.Marshal(canonicalHeaders)
+	if err != nil {
+		return "", err
+	}
+	requestJSON, err := json.Marshal(request)
+	if err != nil {
+		return "", err
+	}
 	h := sha256.New()
+	_, _ = io.WriteString(h, reviewCacheVersion)
+	_, _ = io.WriteString(h, "\n")
 	_, _ = io.WriteString(h, reviewPromptVersion)
 	_, _ = io.WriteString(h, "\n")
 	_, _ = io.WriteString(h, model)
 	_, _ = io.WriteString(h, "\n")
 	_, _ = io.WriteString(h, baseURL)
 	_, _ = io.WriteString(h, "\n")
+	_, _ = h.Write(headerJSON)
+	_, _ = io.WriteString(h, "\n")
+	_, _ = h.Write(requestJSON)
+	_, _ = io.WriteString(h, "\n")
 	_, _ = h.Write(bundleJSON)
-	return hex.EncodeToString(h.Sum(nil))
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func readReviewCache(cacheDir, key string) ([]ReviewFinding, bool) {
@@ -456,14 +489,6 @@ func callReviewProvider(opts ReviewOptions, bundleJSON string) (string, error) {
 		{Role: "user", Content: bundleJSON},
 	})
 	return content, err
-}
-
-func truncateForError(s string, max int) string {
-	runes := []rune(strings.TrimSpace(s))
-	if len(runes) <= max {
-		return string(runes)
-	}
-	return string(runes[:max]) + "..."
 }
 
 func parseReviewResponse(content string) ([]ReviewFinding, error) {

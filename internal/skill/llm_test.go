@@ -2,6 +2,7 @@ package skill
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -124,6 +125,27 @@ func TestLC1_CustomizationValidation(t *testing.T) {
 				t.Fatalf("expected error %q, got %v", tt.wantErr, err)
 			}
 		})
+	}
+}
+
+func TestLC11_ModelHeadersOverrideGlobalCaseInsensitively(t *testing.T) {
+	config := LLMRequestCustomization{
+		Headers: map[string]string{"x-route": "global"},
+		Models: map[string]LLMModelRequestCustomization{
+			"exec": {Headers: map[string]string{"X-ROUTE": "model"}},
+		},
+	}
+	headers, _, err := resolveLLMRequestCustomization(config, "exec")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(headers) != 1 {
+		t.Fatalf("expected one effective header, got %#v", headers)
+	}
+	for name, value := range headers {
+		if !strings.EqualFold(name, "X-Route") || value != "model" {
+			t.Fatalf("expected model header to win, got %q: %q", name, value)
+		}
 	}
 }
 

@@ -752,3 +752,151 @@ func TestLC4_Review_InvalidCustomizationAborts(t *testing.T) {
 		t.Fatalf("expected no provider calls, got %d", server.Calls)
 	}
 }
+
+func TestLC12_ReviewCache_Isolation(t *testing.T) {
+	content := findingsContent(reviewFinding("body-sections", "warning", "medium", "e", "s"))
+
+	t.Run("legacy key is not reused", func(t *testing.T) {
+		dir := makeSkill(t, "my-skill", "---\nname: my-skill\ndescription: \"Extract PDFs.\"\n---\nBody\n")
+		server := newReviewServer(t, func(call int, req reviewRequest) (int, string) {
+			return http.StatusOK, chatEnvelope(content)
+		})
+		cacheDir := t.TempDir()
+		opts := reviewOpts(server.URL)
+		opts.CacheDir = cacheDir
+		first := skill.Review(dir, opts)
+		if first.Error != "" || server.Calls != 1 {
+			t.Fatalf("unexpected first result: %+v calls=%d", first, server.Calls)
+		}
+		bundleJSON := server.Last.Messages[1].Content
+		normalizedBaseURL := strings.TrimRight(server.URL, "/")
+		legacyKey := sha256.Sum256([]byte("2\n" + opts.Model + "\n" + normalizedBaseURL + "\n" + bundleJSON))
+		legacyPath := filepath.Join(cacheDir, hex.EncodeToString(legacyKey[:])+".json")
+		writeFile(t, legacyPath, content)
+
+		// Keep only the legacy key so the pre-versioned cache entry is the only possible hit.
+		entries, err := os.ReadDir(cacheDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			if entry.Name() != filepath.Base(legacyPath) {
+				if err := os.Remove(filepath.Join(cacheDir, entry.Name())); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		second := skill.Review(dir, opts)
+		if second.Error != "" || server.Calls != 2 {
+			t.Fatalf("legacy cache key must be ignored: result=%+v calls=%d", second, server.Calls)
+		}
+	})
+
+	t.Run("effective headers are canonical and change-sensitive", func(t *testing.T) {
+		dir := makeSkill(t, "my-skill", "---\nname: my-skill\ndescription: \"Extract PDFs.\"\n---\nBody\n")
+		server := newReviewServer(t, func(call int, req reviewRequest) (int, string) {
+			return http.StatusOK, chatEnvelope(content)
+		})
+		opts := reviewOpts(server.URL)
+		opts.CacheDir = t.TempDir()
+		opts.Customization = skill.LLMRequestCustomization{
+			Headers: map[string]string{"X-Title": "A", "x-route": "global"},
+			Models: map[string]skill.LLMModelRequestCustomization{
+				"test-model": {Headers: map[string]string{"X-ROUTE": "model"}},
+			},
+		}
+		if res := skill.Review(dir, opts); res.Error != "" || server.Calls != 1 {
+			t.Fatalf("first review: %+v calls=%d", res, server.Calls)
+		}
+		// Equivalent effective headers with different casing/placement must hit.
+		equivalent := opts
+		equivalent.Customization = skill.LLMRequestCustomization{
+			Headers: map[string]string{"x-title": "A", "X-Route": "model"},
+		}
+		if res := skill.Review(dir, equivalent); res.Error != "" || server.Calls != 1 {
+			t.Fatalf("equivalent headers should hit cache: %+v calls=%d", res, server.Calls)
+		}
+		// Changing the overridden global header value does not change the effective request.
+		overridden := opts
+		overridden.Customization.Headers = map[string]string{"X-Title": "A", "x-route": "other"}
+		if res := skill.Review(dir, overridden); res.Error != "" || server.Calls != 1 {
+			t.Fatalf("overridden global header should not change key: %+v calls=%d", res, server.Calls)
+		}
+		changed := equivalent
+		changed.Customization = skill.LLMRequestCustomization{
+			Headers: map[string]string{"x-title": "A", "X-Route": "changed"},
+		}
+		if res := skill.Review(dir, changed); res.Error != "" || server.Calls != 2 {
+			t.Fatalf("changed effective header must miss cache: %+v calls=%d", res, server.Calls)
+		}
+	})
+
+	t.Run("effective request changes miss and unused overrides hit", func(t *testing.T) {
+		dir := makeSkill(t, "my-skill", "---\nname: my-skill\ndescription: \"Extract PDFs.\"\n---\nBody\n")
+		server := newReviewServer(t, func(call int, req reviewRequest) (int, string) {
+			return http.StatusOK, chatEnvelope(content)
+		})
+		opts := reviewOpts(server.URL)
+		opts.CacheDir = t.TempDir()
+		if res := skill.Review(dir, opts); res.Error != "" || server.Calls != 1 {
+			t.Fatalf("baseline review: %+v calls=%d", res, server.Calls)
+		}
+		unused := opts
+		unused.Customization = skill.LLMRequestCustomization{
+			Models: map[string]skill.LLMModelRequestCustomization{
+				"other-model": {Request: map[string]any{"provider": map[string]any{"sort": "throughput"}}},
+			},
+		}
+		if res := skill.Review(dir, unused); res.Error != "" || server.Calls != 1 {
+			t.Fatalf("unused model override should hit cache: %+v calls=%d", res, server.Calls)
+		}
+		withRequest := opts
+		withRequest.Customization = skill.LLMRequestCustomization{
+			Request: map[string]any{"provider": map[string]any{"sort": "price"}},
+		}
+		if res := skill.Review(dir, withRequest); res.Error != "" || server.Calls != 2 {
+			t.Fatalf("effective request change must miss cache: %+v calls=%d", res, server.Calls)
+		}
+		changed := withRequest
+		changed.Customization = skill.LLMRequestCustomization{
+			Request: map[string]any{"provider": map[string]any{"sort": "throughput"}},
+		}
+		if res := skill.Review(dir, changed); res.Error != "" || server.Calls != 3 {
+			t.Fatalf("second effective request change must miss cache: %+v calls=%d", res, server.Calls)
+		}
+	})
+
+	t.Run("API key is excluded from cache key", func(t *testing.T) {
+		dir := makeSkill(t, "my-skill", "---\nname: my-skill\ndescription: \"Extract PDFs.\"\n---\nBody\n")
+		server := newReviewServer(t, func(call int, req reviewRequest) (int, string) {
+			return http.StatusOK, chatEnvelope(content)
+		})
+		opts := reviewOpts(server.URL)
+		opts.CacheDir = t.TempDir()
+		opts.APIKey = "key-a"
+		if res := skill.Review(dir, opts); res.Error != "" || server.Calls != 1 {
+			t.Fatalf("first key review: %+v calls=%d", res, server.Calls)
+		}
+		otherKey := opts
+		otherKey.APIKey = "key-b"
+		if res := skill.Review(dir, otherKey); res.Error != "" || server.Calls != 1 {
+			t.Fatalf("API key change should not alter cache key: %+v calls=%d", res, server.Calls)
+		}
+	})
+
+	t.Run("no-cache bypasses even with customization", func(t *testing.T) {
+		dir := makeSkill(t, "my-skill", "---\nname: my-skill\ndescription: \"Extract PDFs.\"\n---\nBody\n")
+		server := newReviewServer(t, func(call int, req reviewRequest) (int, string) {
+			return http.StatusOK, chatEnvelope(content)
+		})
+		opts := reviewOpts(server.URL)
+		opts.CacheDir = t.TempDir()
+		opts.NoCache = true
+		opts.Customization = skill.LLMRequestCustomization{Headers: map[string]string{"X-Title": "A"}}
+		_ = skill.Review(dir, opts)
+		_ = skill.Review(dir, opts)
+		if server.Calls != 2 {
+			t.Fatalf("no-cache must bypass with customization, calls=%d", server.Calls)
+		}
+	})
+}

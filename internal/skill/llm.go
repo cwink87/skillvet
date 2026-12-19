@@ -67,6 +67,12 @@ type LLMModelRequestCustomization struct {
 var reservedLLMRequestFields = []string{"messages", "model", "stream", "temperature"}
 var sensitiveLLMHeaders = map[string]bool{"authorization": true, "content-type": true}
 
+// ValidateLLMRequestCustomization checks reserved fields, sensitive headers,
+// and header syntax for a customization value without sending a request.
+func ValidateLLMRequestCustomization(customization LLMRequestCustomization) error {
+	return validateLLMRequestCustomization(customization)
+}
+
 func validateLLMRequestCustomization(customization LLMRequestCustomization) error {
 	if err := validateCustomHeaders("global", customization.Headers); err != nil {
 		return err
@@ -167,6 +173,11 @@ func resolveLLMRequestCustomization(customization LLMRequestCustomization, model
 	request := mergeJSONMaps(customization.Request, nil)
 	if override, ok := customization.Models[model]; ok {
 		for name, value := range override.Headers {
+			for existing := range headers {
+				if strings.EqualFold(existing, name) {
+					delete(headers, existing)
+				}
+			}
 			headers[name] = value
 		}
 		request = mergeJSONMaps(request, override.Request)
@@ -263,7 +274,7 @@ func postChatCompletion(opts chatOptions, label, model string, messages []chatMe
 		return "", chatUsage{}, fmt.Errorf("read %s provider response: %w", label, err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", chatUsage{}, fmt.Errorf("%s provider returned HTTP %d: %s", label, resp.StatusCode, truncateForError(string(body), 200))
+		return "", chatUsage{}, fmt.Errorf("%s provider returned HTTP %d", label, resp.StatusCode)
 	}
 	var parsed chatResponse
 	if err := json.Unmarshal(body, &parsed); err != nil {

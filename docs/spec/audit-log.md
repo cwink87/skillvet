@@ -677,3 +677,70 @@ all pass; build wrote ./skillvet
 - **Regressions:** 0 existing tests weakened; CLI, human/JSON output, exit codes, and non-LLM commands unchanged.
 - **Human calibration:** predicted all tests pass after implementation; actual 207/207 pass, 0 failures.
 - **Wall-clock / token cost:** not separately instrumented for this follow-up.
+
+## Follow-up 11 — LLM configuration and cache isolation (Phase 2)
+
+**Approvals:** Phase 2 scope confirmed via clarifications Q51–Q56 (explicit strict JSON config with connection defaults; fail-closed `$NAME`/`${NAME}`/`$$` header interpolation; versioned review cache key invalidating old entries; `SKILLVET_LLM_TIMEOUT`; invalid config exit `2` / config I/O exit `3`; omit all provider HTTP response bodies). Behavioral spec additions (LC8–LC13, AC65–AC68, assumptions A98–A105), Follow-up 11 plan, and implementation gate approved before documentation/final verification.
+
+### TDD evidence
+
+1. **Header precedence regression:** Added `TestLC11_ModelHeadersOverrideGlobalCaseInsensitively`; failed because global and model spellings both survived. Fixed effective header merge to replace case-insensitively; test passed.
+2. **Task P11-A (config parser):** Added `TestLC9_LLMConfigParsing`, `TestLC9_LLMConfigRejectsInvalidSchema`, `TestLC11_LLMConfigHeaderInterpolation`, `TestLC11_LLMConfigDoesNotExpandBody`; failed on missing `parseLLMConfig`. Implemented strict duplicate-key JSON decoding, schema/type/null/key validation, secret-safe diagnostics, JSON number preservation, header interpolation, and pre-provider customization validation; fixed message/field-label expectations; tests passed.
+3. **Task P11-B (CLI wiring/security):** Added `TestLC8_LLMConfig_Commands`, `TestLC8_LLMConfig_EnvAndFlagPath`, `TestLC10_LLMConfig_PrecedenceCLI`, `TestLC10_LLMConfig_TimeoutCLI`, `TestLC8_LLMConfig_ErrorsCLI`, `TestLC13_ProviderErrorBodyOmittedCLI`, `TestLC8_LLMConfig_HelpTopics`, and `TestLC10_ResolveLLMCLI_Precedence`; failed on missing `--llm-config`, missing config resolution, and provider error body leakage. Implemented shared `resolveLLMCLI`, config/env/flag precedence and timeout handling, help updates, command-specific error JSON behavior, and HTTP error body omission; updated existing expected error strings; tests passed.
+4. **Task P11-C (cache isolation):** Added `TestLC12_ReviewCache_Isolation`; failed on legacy key reuse and ineffective header/request changes. Implemented versioned review cache key with canonical effective headers and request extensions, API-key exclusion, and legacy-key isolation; tests passed.
+5. **Task P11-D (docs/skill):** Extended README topic test first; failed on missing config topics. Updated `README.md`, `NOTES.md`, and `.agents/skills/skillvet/` documentation/eval case. `skillvet validate`/`lint` clean; 8/8 usage-skill eval cases pass after aligning the new eval prompt to ask which fields are rejected.
+
+### Changes
+
+- `internal/cli/llm_config.go` (new) — strict JSON parser with duplicate-key detection, schema validation, secret-safe errors, header interpolation, shared CLI config resolution and precedence, config error reporting.
+- `internal/cli/llm_config_test.go` (new) — parser, interpolation, schema rejection, precedence, timeout, config-path, and I/O tests.
+- `internal/cli/run.go` — `--llm-config`, `SKILLVET_LLM_CONFIG`/`SKILLVET_LLM_TIMEOUT` help, all four LLM commands resolve shared settings/precedence, pass customization, map config I/O exit `3` to command JSON shapes.
+- `internal/skill/llm.go` — exported customization validation, case-insensitive model header override, provider HTTP errors omit untrusted response bodies.
+- `internal/skill/review.go` — versioned review cache key using canonical effective custom headers/request extensions; removed unused error-body helper.
+- `internal/skill/llm_test.go`, `internal/cli/run_test.go`, `internal/skill/review_test.go` — Phase 2 acceptance/regression tests and updated provider error expectations.
+- `README.md`, `NOTES.md`, `.agents/skills/skillvet/{SKILL.md,references/commands.md,references/llm-config.md,evals/evals.json}` — docs and usage skill.
+- `docs/spec/{behavioral-spec,clarification-log,context-map,intent-brief,plan,audit-log}.md` — spec/plan/audit updates.
+
+### Verification evidence
+
+```text
+$ mise exec -- go test -count=1 ./...
+ok  	github.com/cwink/skillvet/internal/cli	0.781s
+ok  	github.com/cwink/skillvet/internal/skill	0.925s
+
+$ mise exec -- go vet ./...
+(no output, exit 0)
+
+$ mise exec -- go build ./...
+(no output, exit 0)
+
+$ mise exec -- golangci-lint run
+0 issues.
+
+$ mise run test && mise run lint && mise run build
+all pass; build wrote ./skillvet
+
+$ ./skillvet validate .agents/skills/skillvet && ./skillvet lint .agents/skills/skillvet
+.agents/skills/skillvet: valid
+.agents/skills/skillvet: ok
+```
+
+- Test count: 221 top-level `--- PASS` tests, 0 failures.
+- Usage-skill eval: 8/8 cases pass (`llm-config-and-cache` added).
+- File inventory: tracked/untracked changes match declared Follow-up 11 scope plus the new config/reference files. Untracked `.agents/skills/idea-to-implementation/` and research docs remain untouched.
+- Review limitation: no independent reviewer/subagent available; mechanical evidence is targeted tests, full suite, vet, lint, build, skill validate/lint/audit/eval, and inventory.
+
+### Follow-up 11 requirement evidence
+
+| Requirement | Tests |
+|-------------|-------|
+| LC8–LC11, AC65–AC66 | `TestLC9_LLMConfigParsing`, `TestLC9_LLMConfigRejectsInvalidSchema`, `TestLC11_LLMConfigHeaderInterpolation`, `TestLC11_LLMConfigDoesNotExpandBody`, `TestLC11_ModelHeadersOverrideGlobalCaseInsensitively`, `TestLC8_LLMConfig_Commands`, `TestLC8_LLMConfig_EnvAndFlagPath`, `TestLC10_LLMConfig_PrecedenceCLI`, `TestLC10_LLMConfig_TimeoutCLI`, `TestLC8_LLMConfig_ErrorsCLI`, `TestLC8_LLMConfig_HelpTopics`, `TestLC10_ResolveLLMCLI_Precedence` |
+| LC12, AC67 | `TestLC12_ReviewCache_Isolation` |
+| LC13, AC68 | `TestLC13_ProviderErrorBodyOmittedCLI` and existing CLI/LLM suites |
+
+### Updated measurements
+
+- **Functional correctness:** 221/221 top-level tests pass; AC1–AC68 covered.
+- **Regressions:** 0 existing tests weakened; only approved provider HTTP error text expectations changed.
+- **Human calibration:** predicted all tests pass after implementation; actual 221/221 pass, 0 failures. Usage-skill eval initially 7/8 due an under-specified new prompt; corrected prompt and reran 8/8.
+- **Wall-clock / token cost:** not separately instrumented for this follow-up.

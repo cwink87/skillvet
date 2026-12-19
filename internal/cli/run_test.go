@@ -3,6 +3,7 @@ package cli_test
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -717,6 +718,12 @@ func TestR17_README_CoversRequiredTopics(t *testing.T) {
 		"--api-key-file",
 		"--no-cache",
 		"SKILLVET_LLM_BASE_URL",
+		"--llm-config",
+		"SKILLVET_LLM_CONFIG",
+		"SKILLVET_LLM_TIMEOUT",
+		"LLM configuration",
+		"Header interpolation",
+		"reserved request",
 		"description-what-when",
 		"grounding-verification",
 		"scope-coherence",
@@ -1415,6 +1422,7 @@ type cliReviewServer struct {
 	LastModel  string
 	LastTemp   float64
 	LastUser   string
+	LastRaw    map[string]any
 }
 
 func newCLIReviewServer(t *testing.T, respond func(call int) (int, string)) *cliReviewServer {
@@ -1424,6 +1432,10 @@ func newCLIReviewServer(t *testing.T, respond func(call int) (int, string)) *cli
 		rs.Calls++
 		rs.LastHeader = r.Header.Clone()
 		rs.LastPath = r.URL.Path
+		body, _ := io.ReadAll(r.Body)
+		var raw map[string]any
+		_ = json.Unmarshal(body, &raw)
+		rs.LastRaw = raw
 		var req struct {
 			Model       string  `json:"model"`
 			Temperature float64 `json:"temperature"`
@@ -1432,15 +1444,15 @@ func newCLIReviewServer(t *testing.T, respond func(call int) (int, string)) *cli
 				Content string `json:"content"`
 			} `json:"messages"`
 		}
-		_ = json.NewDecoder(r.Body).Decode(&req)
+		_ = json.Unmarshal(body, &req)
 		rs.LastModel = req.Model
 		rs.LastTemp = req.Temperature
 		if len(req.Messages) > 1 {
 			rs.LastUser = req.Messages[1].Content
 		}
-		status, body := respond(rs.Calls)
+		status, responseBody := respond(rs.Calls)
 		w.WriteHeader(status)
-		_, _ = w.Write([]byte(body))
+		_, _ = w.Write([]byte(responseBody))
 	}))
 	t.Cleanup(srv.Close)
 	rs.URL = srv.URL
@@ -1873,6 +1885,7 @@ type cliEvalServer struct {
 	URL      string
 	Calls    int
 	Requests []cliEvalRequest
+	Raw      []map[string]any
 	Headers  []http.Header
 }
 
@@ -1882,12 +1895,16 @@ func newCLIEvalServer(t *testing.T, respond func(call int, req cliEvalRequest) (
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		es.Calls++
 		es.Headers = append(es.Headers, r.Header.Clone())
+		body, _ := io.ReadAll(r.Body)
+		var raw map[string]any
+		_ = json.Unmarshal(body, &raw)
+		es.Raw = append(es.Raw, raw)
 		var req cliEvalRequest
-		_ = json.NewDecoder(r.Body).Decode(&req)
+		_ = json.Unmarshal(body, &req)
 		es.Requests = append(es.Requests, req)
-		status, body := respond(es.Calls, req)
+		status, responseBody := respond(es.Calls, req)
 		w.WriteHeader(status)
-		_, _ = w.Write([]byte(body))
+		_, _ = w.Write([]byte(responseBody))
 	}))
 	t.Cleanup(srv.Close)
 	es.URL = srv.URL
@@ -2112,7 +2129,7 @@ func TestE8_Eval_HumanOutput_ExactFormat(t *testing.T) {
 			"  fail fail: assertion contains failed: missing\n" +
 			"  fail judge-fail: judge failed: does not match expected\n" +
 			"  fail both: assertion contains failed: missing; judge failed: bad\n" +
-			"  error err: eval provider returned HTTP 500: oops\n"
+			"  error err: eval provider returned HTTP 500\n"
 		if res.code != 3 || res.stderr != "" || res.stdout != want {
 			t.Fatalf("unexpected mixed output: %+v\nwant stdout %q", res, want)
 		}
@@ -2597,7 +2614,7 @@ func TestE9_Eval_RepeatTrialsCLI(t *testing.T) {
 			return http.StatusOK, cliChatEnvelope("ok")
 		})
 		res := run(t, []string{"eval", "--runs", "2", "--base-url", server.URL, "--model", "m", dir}, nil, false)
-		want := "eval: 0/1 cases passed\n  error runs: eval provider returned HTTP 500: boom\nassertion hygiene: 0 always_pass, 0 always_fail, 1 mixed, 0 unverifiable\n"
+		want := "eval: 0/1 cases passed\n  error runs: eval provider returned HTTP 500\nassertion hygiene: 0 always_pass, 0 always_fail, 1 mixed, 0 unverifiable\n"
 		if res.code != 3 || res.stderr != "" || res.stdout != want {
 			t.Fatalf("unexpected run error: %+v\nwant %q", res, want)
 		}
@@ -2724,7 +2741,7 @@ func TestE10_Eval_PairedCLI(t *testing.T) {
 			return http.StatusInternalServerError, "boom"
 		})
 		res := run(t, []string{"eval", "--paired", "--base-url", server.URL, "--model", "m", dir}, nil, false)
-		want := "eval: 0/1 cases passed\n  error paired: eval provider returned HTTP 500: boom\nassertion hygiene: 0 always_pass, 0 always_fail, 1 mixed, 0 unverifiable\n"
+		want := "eval: 0/1 cases passed\n  error paired: eval provider returned HTTP 500\nassertion hygiene: 0 always_pass, 0 always_fail, 1 mixed, 0 unverifiable\n"
 		if res.code != 3 || res.stderr != "" || res.stdout != want {
 			t.Fatalf("unexpected paired error: %+v\nwant %q", res, want)
 		}
@@ -3438,7 +3455,7 @@ func TestM5_Compare_CLI(t *testing.T) {
 			return http.StatusInternalServerError, "boom"
 		})
 		res = run(t, []string{"compare", "--base-url", srv4.URL, "--model", "m", cur, base}, nil, false)
-		want = "compare: current 0, baseline 0, ties 0, errors 1\n  error case: compare provider returned HTTP 500: boom\n"
+		want = "compare: current 0, baseline 0, ties 0, errors 1\n  error case: compare provider returned HTTP 500\n"
 		if res.code != 3 || res.stdout != want {
 			t.Fatalf("unexpected error output: %+v\nwant %q", res, want)
 		}
@@ -3628,4 +3645,415 @@ func TestM5_Compare_CLI(t *testing.T) {
 			}
 		}
 	})
+}
+
+// --- LC8-LC13: Phase 2 LLM configuration and security ---
+
+func writeCLILLMConfig(t *testing.T, content string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "llm-config.json")
+	writeCLIEvalFile(t, p, content)
+	return p
+}
+
+func cliLLMConfigJSON(t *testing.T, value any) string {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestLC8_LLMConfig_Commands(t *testing.T) {
+	t.Run("review applies config and exact model overrides", func(t *testing.T) {
+		dir := makeCleanLintSkill(t, "my-skill")
+		server := newCLIReviewServer(t, func(call int) (int, string) {
+			return http.StatusOK, cliChatEnvelope(cliFindingsContent())
+		})
+		cfg := writeCLILLMConfig(t, cliLLMConfigJSON(t, map[string]any{
+			"baseUrl": server.URL,
+			"model":   "cfg-model",
+			"headers": map[string]any{"X-Global": "$TITLE", "x-route": "global"},
+			"request": map[string]any{
+				"provider": map[string]any{"sort": "price", "allow_fallbacks": true},
+				"plugins":  []any{map[string]any{"id": "global"}},
+			},
+			"models": map[string]any{
+				"cfg-model": map[string]any{
+					"headers": map[string]any{"X-ROUTE": "model"},
+					"request": map[string]any{
+						"provider": map[string]any{"sort": "throughput", "zdr": true},
+						"plugins":  []any{map[string]any{"id": "model"}},
+						"extra":    true,
+					},
+				},
+			},
+		}))
+		res := run(t, []string{"review", "--llm-config", cfg, dir}, map[string]string{"TITLE": "Skill Vet"}, false)
+		if res.code != 0 || res.stderr != "" {
+			t.Fatalf("unexpected review config result: %+v", res)
+		}
+		if server.LastModel != "cfg-model" || server.LastTemp != 0 || len(server.LastRaw["messages"].([]any)) != 2 {
+			t.Fatalf("unexpected review request: %+v", server.LastRaw)
+		}
+		if server.LastHeader.Get("X-Global") != "Skill Vet" || server.LastHeader.Get("X-Route") != "model" {
+			t.Fatalf("unexpected review headers: %#v", server.LastHeader)
+		}
+		provider := server.LastRaw["provider"].(map[string]any)
+		if provider["sort"] != "throughput" || provider["allow_fallbacks"] != true || provider["zdr"] != true {
+			t.Fatalf("unexpected merged provider: %#v", provider)
+		}
+		plugins := server.LastRaw["plugins"].([]any)
+		if len(plugins) != 1 || plugins[0].(map[string]any)["id"] != "model" || server.LastRaw["extra"] != true {
+			t.Fatalf("unexpected review extension: %#v", server.LastRaw)
+		}
+	})
+
+	t.Run("eval selects execution and judge config overrides", func(t *testing.T) {
+		dir := makeCLIEvalSkill(t, cliEvalManifest(map[string]any{
+			"id":              "judge",
+			"prompt":          "p",
+			"expected_output": "expected",
+			"assertions":      []map[string]any{{"type": "contains", "value": "actual"}},
+		}))
+		server := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			if call == 1 {
+				return http.StatusOK, cliChatEnvelope("actual")
+			}
+			return http.StatusOK, cliChatEnvelope(cliEvalJudgeContent(true, "ok", "e"))
+		})
+		cfg := writeCLILLMConfig(t, cliLLMConfigJSON(t, map[string]any{
+			"baseUrl":    server.URL,
+			"model":      "exec-model",
+			"judgeModel": "judge-model",
+			"headers":    map[string]any{"X-Global": "global"},
+			"request":    map[string]any{"provider": map[string]any{"sort": "price"}},
+			"models": map[string]any{
+				"exec-model": map[string]any{
+					"headers": map[string]any{"X-Exec": "yes"},
+					"request": map[string]any{"provider": map[string]any{"zdr": true}, "extra": true},
+				},
+				"judge-model": map[string]any{
+					"headers": map[string]any{"X-Judge": "yes"},
+					"request": map[string]any{"provider": map[string]any{"sort": "quality"}},
+				},
+			},
+		}))
+		res := run(t, []string{"eval", "--llm-config", cfg, dir}, nil, false)
+		if res.code != 0 || res.stderr != "" {
+			t.Fatalf("unexpected eval config result: %+v", res)
+		}
+		if len(server.Requests) != 2 || server.Requests[0].Model != "exec-model" || server.Requests[1].Model != "judge-model" {
+			t.Fatalf("unexpected eval models: %+v", server.Requests)
+		}
+		if server.Headers[0].Get("X-Global") != "global" || server.Headers[0].Get("X-Exec") != "yes" || server.Headers[1].Get("X-Judge") != "yes" {
+			t.Fatalf("unexpected eval headers: %#v", server.Headers)
+		}
+		execProvider := server.Raw[0]["provider"].(map[string]any)
+		if execProvider["sort"] != "price" || execProvider["zdr"] != true || server.Raw[0]["extra"] != true {
+			t.Fatalf("unexpected exec request: %#v", server.Raw[0])
+		}
+		judgeProvider := server.Raw[1]["provider"].(map[string]any)
+		if judgeProvider["sort"] != "quality" || judgeProvider["zdr"] != nil {
+			t.Fatalf("unexpected judge request: %#v", server.Raw[1])
+		}
+		if _, ok := server.Raw[1]["extra"]; ok {
+			t.Fatalf("exec override leaked into judge: %#v", server.Raw[1])
+		}
+	})
+
+	t.Run("trigger applies config overrides", func(t *testing.T) {
+		dir := makeCLITriggerSkill(t, cliTriggerManifest(simpleTriggerCase("pos", true)))
+		server := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			return http.StatusOK, cliChatEnvelope(cliTriggerResponse(true, "yes"))
+		})
+		cfg := writeCLILLMConfig(t, cliLLMConfigJSON(t, map[string]any{
+			"baseUrl": server.URL,
+			"model":   "trigger-model",
+			"headers": map[string]any{"X-Global": "global"},
+			"request": map[string]any{"provider": map[string]any{"sort": "price"}},
+			"models": map[string]any{
+				"trigger-model": map[string]any{
+					"headers": map[string]any{"X-Model": "model"},
+					"request": map[string]any{"provider": map[string]any{"zdr": true}, "plugins": []any{map[string]any{"id": "p"}}},
+				},
+			},
+		}))
+		res := run(t, []string{"trigger", "--llm-config", cfg, dir}, nil, false)
+		if res.code != 0 || res.stderr != "" {
+			t.Fatalf("unexpected trigger config result: %+v", res)
+		}
+		if server.Requests[0].Model != "trigger-model" || server.Headers[0].Get("X-Global") != "global" || server.Headers[0].Get("X-Model") != "model" {
+			t.Fatalf("unexpected trigger request/headers: %+v %#v", server.Requests, server.Headers)
+		}
+		provider := server.Raw[0]["provider"].(map[string]any)
+		if provider["sort"] != "price" || provider["zdr"] != true || server.Raw[0]["plugins"] == nil {
+			t.Fatalf("unexpected trigger extension: %#v", server.Raw[0])
+		}
+	})
+
+	t.Run("compare applies config to both sides and judge", func(t *testing.T) {
+		cur := makeCLICompareSkill(t, "cur-skill", "CURRENT_BODY\n")
+		base := makeCLICompareSkill(t, "base-skill", "BASELINE_BODY\n")
+		writeCLIEvalManifest(t, cur, cliEvalManifest(simpleEvalCase("case", "ok")))
+		server := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			if call <= 2 {
+				return http.StatusOK, cliChatEnvelope("ok")
+			}
+			return http.StatusOK, cliChatEnvelope(cliCompareJudgeContent("tie", "same", "e"))
+		})
+		cfg := writeCLILLMConfig(t, cliLLMConfigJSON(t, map[string]any{
+			"baseUrl":    server.URL,
+			"model":      "exec-model",
+			"judgeModel": "judge-model",
+			"headers":    map[string]any{"X-Global": "global"},
+			"models": map[string]any{
+				"exec-model":  map[string]any{"headers": map[string]any{"X-Exec": "yes"}},
+				"judge-model": map[string]any{"headers": map[string]any{"X-Judge": "yes"}, "request": map[string]any{"provider": map[string]any{"sort": "quality"}}},
+			},
+		}))
+		res := run(t, []string{"compare", "--llm-config", cfg, cur, base}, nil, false)
+		if res.code != 0 || res.stderr != "" {
+			t.Fatalf("unexpected compare config result: %+v", res)
+		}
+		if len(server.Requests) != 3 || server.Requests[0].Model != "exec-model" || server.Requests[1].Model != "exec-model" || server.Requests[2].Model != "judge-model" {
+			t.Fatalf("unexpected compare models: %+v", server.Requests)
+		}
+		if server.Headers[0].Get("X-Exec") != "yes" || server.Headers[1].Get("X-Exec") != "yes" || server.Headers[2].Get("X-Judge") != "yes" {
+			t.Fatalf("unexpected compare headers: %#v", server.Headers)
+		}
+		if server.Raw[2]["provider"].(map[string]any)["sort"] != "quality" {
+			t.Fatalf("judge override missing: %#v", server.Raw[2])
+		}
+	})
+}
+
+func TestLC8_LLMConfig_EnvAndFlagPath(t *testing.T) {
+	dir := makeCleanLintSkill(t, "my-skill")
+	serverA := newCLIReviewServer(t, func(call int) (int, string) { return http.StatusOK, cliChatEnvelope(cliFindingsContent()) })
+	serverB := newCLIReviewServer(t, func(call int) (int, string) { return http.StatusOK, cliChatEnvelope(cliFindingsContent()) })
+	cfgA := writeCLILLMConfig(t, cliLLMConfigJSON(t, map[string]any{
+		"baseUrl": serverA.URL, "model": "model", "headers": map[string]any{"X-Config": "a"},
+	}))
+	cfgB := writeCLILLMConfig(t, cliLLMConfigJSON(t, map[string]any{
+		"baseUrl": serverB.URL, "model": "model", "headers": map[string]any{"X-Config": "b"},
+	}))
+	env := map[string]string{"SKILLVET_LLM_CONFIG": cfgA}
+	res := run(t, []string{"review", dir}, env, false)
+	if res.code != 0 || serverA.Calls != 1 || serverA.LastHeader.Get("X-Config") != "a" || serverB.Calls != 0 {
+		t.Fatalf("env config not used: res=%+v A=%d B=%d hdr=%q", res, serverA.Calls, serverB.Calls, serverA.LastHeader.Get("X-Config"))
+	}
+	res = run(t, []string{"review", "--llm-config", cfgB, dir}, env, false)
+	if res.code != 0 || serverA.Calls != 1 || serverB.Calls != 1 || serverB.LastHeader.Get("X-Config") != "b" {
+		t.Fatalf("flag config must override env: res=%+v A=%d B=%d", res, serverA.Calls, serverB.Calls)
+	}
+}
+
+func TestLC10_LLMConfig_PrecedenceCLI(t *testing.T) {
+	manifest := cliEvalManifest(map[string]any{
+		"id": "judge", "prompt": "p", "expected_output": "expected",
+	})
+	dir := makeCLIEvalSkill(t, manifest)
+	configServer := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+		return http.StatusOK, cliChatEnvelope("ok")
+	})
+	envServer := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+		if call == 1 {
+			return http.StatusOK, cliChatEnvelope("actual")
+		}
+		return http.StatusOK, cliChatEnvelope(cliEvalJudgeContent(true, "ok", "e"))
+	})
+	flagServer := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+		if call == 1 {
+			return http.StatusOK, cliChatEnvelope("actual")
+		}
+		return http.StatusOK, cliChatEnvelope(cliEvalJudgeContent(true, "ok", "e"))
+	})
+	cfg := writeCLILLMConfig(t, cliLLMConfigJSON(t, map[string]any{
+		"baseUrl": configServer.URL, "model": "cfg-model", "judgeModel": "cfg-judge",
+		"headers": map[string]any{"X-Config": "yes"},
+	}))
+	env := map[string]string{
+		"SKILLVET_LLM_CONFIG":      cfg,
+		"SKILLVET_LLM_BASE_URL":    envServer.URL,
+		"SKILLVET_LLM_MODEL":       "env-model",
+		"SKILLVET_LLM_JUDGE_MODEL": "env-judge",
+		"SKILLVET_LLM_API_KEY":     "env-key",
+	}
+	res := run(t, []string{"eval", dir}, env, false)
+	if res.code != 0 || configServer.Calls != 0 || len(envServer.Requests) != 2 {
+		t.Fatalf("env must override config: res=%+v cfg=%d env=%d", res, configServer.Calls, len(envServer.Requests))
+	}
+	if envServer.Requests[0].Model != "env-model" || envServer.Requests[1].Model != "env-judge" || envServer.Headers[0].Get("Authorization") != "Bearer env-key" || envServer.Headers[0].Get("X-Config") != "yes" {
+		t.Fatalf("unexpected env request: req=%+v hdr=%#v", envServer.Requests, envServer.Headers)
+	}
+	keyFile := filepath.Join(t.TempDir(), "key.txt")
+	if err := os.WriteFile(keyFile, []byte("file-key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res = run(t, []string{
+		"eval", "--base-url", flagServer.URL, "--model", "flag-model", "--judge-model", "flag-judge",
+		"--timeout", "1s", "--api-key-file", keyFile, dir,
+	}, env, false)
+	if res.code != 0 || configServer.Calls != 0 || len(envServer.Requests) != 2 || len(flagServer.Requests) != 2 {
+		t.Fatalf("flags must override env: res=%+v cfg=%d env=%d flag=%d", res, configServer.Calls, len(envServer.Requests), len(flagServer.Requests))
+	}
+	if flagServer.Requests[0].Model != "flag-model" || flagServer.Requests[1].Model != "flag-judge" || flagServer.Headers[0].Get("Authorization") != "Bearer file-key" || flagServer.Headers[0].Get("X-Config") != "yes" {
+		t.Fatalf("unexpected flag request: req=%+v hdr=%#v", flagServer.Requests, flagServer.Headers)
+	}
+}
+
+func TestLC10_LLMConfig_TimeoutCLI(t *testing.T) {
+	dir := makeCleanLintSkill(t, "my-skill")
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(150 * time.Millisecond)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(cliChatEnvelope(cliFindingsContent())))
+	}))
+	t.Cleanup(slow.Close)
+	cfg := writeCLILLMConfig(t, cliLLMConfigJSON(t, map[string]any{
+		"baseUrl": slow.URL, "model": "m", "timeout": "20ms",
+	}))
+	res := run(t, []string{"review", "--llm-config", cfg, dir}, nil, false)
+	if res.code != 3 || (!strings.Contains(strings.ToLower(res.stderr), "timeout") && !strings.Contains(strings.ToLower(res.stderr), "deadline")) {
+		t.Fatalf("config timeout not applied: %+v", res)
+	}
+
+	// Invalid environment timeout fails closed with exit 2 before network.
+	env := map[string]string{
+		"SKILLVET_LLM_BASE_URL": slow.URL, "SKILLVET_LLM_MODEL": "m",
+		"SKILLVET_LLM_TIMEOUT": "not-a-duration",
+	}
+	res = run(t, []string{"review", dir}, env, false)
+	if res.code != 2 || res.stdout != "" || !strings.Contains(res.stderr, "SKILLVET_LLM_TIMEOUT") {
+		t.Fatalf("invalid env timeout result: %+v", res)
+	}
+
+	// Explicit zero timeout remains invalid even without config.
+	res = run(t, []string{"review", "--base-url", slow.URL, "--model", "m", "--timeout", "0s", dir}, nil, false)
+	if res.code != 2 || res.stdout != "" {
+		t.Fatalf("explicit zero timeout: %+v", res)
+	}
+}
+
+func TestLC8_LLMConfig_ErrorsCLI(t *testing.T) {
+	reviewSkill := makeCleanLintSkill(t, "my-skill")
+	evalSkill := makeCLIEvalSkill(t, cliEvalManifest(simpleEvalCase("case", "ok")))
+	triggerSkill := makeCLITriggerSkill(t, cliTriggerManifest(simpleTriggerCase("pos", true)))
+	cur := makeCLICompareSkill(t, "cur-skill", "CURRENT_BODY\n")
+	base := makeCLICompareSkill(t, "base-skill", "BASELINE_BODY\n")
+	writeCLIEvalManifest(t, cur, cliEvalManifest(simpleEvalCase("case", "ok")))
+	missing := filepath.Join(t.TempDir(), "missing.json")
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"review", []string{"review", "--json", "--llm-config", missing, reviewSkill}, `{"results":[]}`},
+		{"eval", []string{"eval", "--json", "--llm-config", missing, evalSkill}, `{"results":[]}`},
+		{"trigger", []string{"trigger", "--json", "--llm-config", missing, triggerSkill}, `{"results":[]}`},
+		{"compare", []string{"compare", "--json", "--llm-config", missing, cur, base}, ""},
+	}
+	for _, tc := range cases {
+		t.Run("io/"+tc.name, func(t *testing.T) {
+			res := run(t, tc.args, nil, false)
+			if res.code != 3 || !strings.Contains(res.stderr, "cannot read LLM config") {
+				t.Fatalf("unexpected missing config result: %+v", res)
+			}
+			if tc.want != "" && strings.TrimSpace(res.stdout) != tc.want {
+				t.Fatalf("expected %s, got %q", tc.want, res.stdout)
+			}
+			if tc.want == "" {
+				var doc map[string]any
+				if err := json.Unmarshal([]byte(res.stdout), &doc); err != nil {
+					t.Fatalf("compare missing config JSON invalid: %v (%q)", err, res.stdout)
+				}
+				if doc["current"] != cur || doc["baseline"] != base {
+					t.Fatalf("unexpected compare empty doc: %+v", doc)
+				}
+			}
+		})
+	}
+
+	invalid := writeCLILLMConfig(t, `{`)
+	for _, tc := range cases {
+		t.Run("invalid/"+tc.name, func(t *testing.T) {
+			args := append([]string{}, tc.args...)
+			for i := range args {
+				if args[i] == missing {
+					args[i] = invalid
+				}
+			}
+			res := run(t, args, nil, false)
+			if res.code != 2 || res.stdout != "" || !strings.Contains(res.stderr, "invalid LLM config") {
+				t.Fatalf("unexpected invalid config result: %+v", res)
+			}
+		})
+	}
+
+	secret := "SECRET_ECHO_VALUE"
+	apiKeyCfg := writeCLILLMConfig(t, cliLLMConfigJSON(t, map[string]any{"apiKey": secret}))
+	res := run(t, []string{"review", "--llm-config", apiKeyCfg, reviewSkill}, nil, false)
+	if res.code != 2 || res.stdout != "" || !strings.Contains(res.stderr, "API key") || strings.Contains(res.stderr, secret) {
+		t.Fatalf("unexpected API key config result: %+v", res)
+	}
+
+	// Non-LLM commands must not load the config.
+	valid := makeValidSkill(t, "valid-skill")
+	res = run(t, []string{"validate", valid}, map[string]string{"SKILLVET_LLM_CONFIG": missing}, false)
+	if res.code != 0 || res.stderr != "" {
+		t.Fatalf("validate must ignore LLM config: %+v", res)
+	}
+}
+
+func TestLC13_ProviderErrorBodyOmittedCLI(t *testing.T) {
+	secret := "SENSITIVE_PROVIDER_ECHO"
+	reviewSkill := makeCleanLintSkill(t, "my-skill")
+	evalSkill := makeCLIEvalSkill(t, cliEvalManifest(simpleEvalCase("case", "ok")))
+	triggerSkill := makeCLITriggerSkill(t, cliTriggerManifest(simpleTriggerCase("pos", true)))
+	cur := makeCLICompareSkill(t, "cur-skill", "CURRENT_BODY\n")
+	base := makeCLICompareSkill(t, "base-skill", "BASELINE_BODY\n")
+	writeCLIEvalManifest(t, cur, cliEvalManifest(simpleEvalCase("case", "ok")))
+
+	reviewSrv := newCLIReviewServer(t, func(call int) (int, string) { return http.StatusInternalServerError, secret })
+	// Review errors go to stderr.
+	res := run(t, []string{"review", "--base-url", reviewSrv.URL, "--model", "m", reviewSkill}, nil, false)
+	if res.code != 3 || strings.Contains(res.stderr, secret) || !strings.Contains(res.stderr, "review provider returned HTTP 500") {
+		t.Fatalf("review provider error leaked body: %+v", res)
+	}
+
+	evalSrv := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) { return http.StatusInternalServerError, secret })
+	res = run(t, []string{"eval", "--base-url", evalSrv.URL, "--model", "m", evalSkill}, nil, false)
+	if res.code != 3 || strings.Contains(res.stdout, secret) || !strings.Contains(res.stdout, "eval provider returned HTTP 500") {
+		t.Fatalf("eval provider error leaked body: %+v", res)
+	}
+
+	triggerSrv := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) { return http.StatusInternalServerError, secret })
+	res = run(t, []string{"trigger", "--base-url", triggerSrv.URL, "--model", "m", triggerSkill}, nil, false)
+	if res.code != 3 || strings.Contains(res.stdout, secret) || !strings.Contains(res.stdout, "trigger provider returned HTTP 500") {
+		t.Fatalf("trigger provider error leaked body: %+v", res)
+	}
+
+	compareSrv := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) { return http.StatusInternalServerError, secret })
+	res = run(t, []string{"compare", "--base-url", compareSrv.URL, "--model", "m", cur, base}, nil, false)
+	if res.code != 3 || strings.Contains(res.stdout, secret) || !strings.Contains(res.stdout, "compare provider returned HTTP 500") {
+		t.Fatalf("compare provider error leaked body: %+v", res)
+	}
+}
+
+func TestLC8_LLMConfig_HelpTopics(t *testing.T) {
+	for _, cmd := range []string{"review", "eval", "trigger", "compare"} {
+		for _, args := range [][]string{{cmd, "--help"}, {cmd, "-h"}, {"help", cmd}} {
+			res := run(t, args, nil, false)
+			if res.code != 0 || res.stderr != "" {
+				t.Fatalf("args %v: expected help exit 0, got %+v", args, res)
+			}
+			for _, want := range []string{"--llm-config", "SKILLVET_LLM_CONFIG", "SKILLVET_LLM_TIMEOUT"} {
+				if !strings.Contains(res.stdout, want) {
+					t.Fatalf("args %v: help missing %q:\n%s", args, want, res.stdout)
+				}
+			}
+		}
+	}
 }

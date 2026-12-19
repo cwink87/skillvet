@@ -716,6 +716,18 @@
 
 **Checks:** full tests, vet, build, golangci-lint, `git status --porcelain`; confirm no CLI test/help/output changes and non-LLM commands unchanged. Update `NOTES.md` Phase 1 checkbox and `docs/spec/audit-log.md` with approvals, TDD evidence, inventory, requirements evidence, verification, and measurements.
 
+---
+
+## Follow-up 11 — LLM configuration and cache isolation (Phase 2)
+
+**Scope:** LC8–LC13, AC65–AC68. Declared files: `internal/cli/{run.go,run_test.go,llm_config.go,llm_config_test.go}`, `internal/skill/{llm.go,llm_test.go,review.go,review_test.go}`, `README.md`, `NOTES.md`, `.agents/skills/skillvet/{SKILL.md,references/commands.md,evals/evals.json}` as needed, and `docs/spec/*.md`. New files are limited to the config and tests listed. Untracked research and idea-skill files are outside scope.
+
+1. **P11-A: Config parsing, interpolation, precedence (LC8–LC11 / AC65–AC66).** First add tests proving strict schema, duplicate keys, preserved JSON numbers, missing files, all precedence levels, timeout, secret-safe diagnostics, interpolation and case-insensitive model headers. Run to demonstrate failure. Implement shared parser/resolver and header precedence fix; run focused tests and lint.
+2. **P11-B: CLI wiring and security (LC8–LC11, LC13 / AC65–AC66, AC68).** First add fake-provider CLI tests for all four commands, execution/judge selection, error codes/JSON, help, and provider error echoes; demonstrate failure. Wire local flags, config/env precedence and safe errors; retain non-LLM isolation. Update existing tests only where the approved HTTP error text changes. Run focused tests and lint.
+3. **P11-C: Review cache (LC12 / AC67).** First add cache tests for old-key isolation, canonical equivalence, effective headers/body, model selection, API-key exclusion and `--no-cache`; demonstrate failure. Implement versioned key based on effective settings and run focused tests.
+4. **P11-D: Documentation and verification (LC8–LC13).** Add docs and usage-skill coverage, mark Phase 2 complete, and record approvals/test-first evidence and inventory in the audit log. Run `mise exec -- go test -count=1 ./...`, `go vet ./...`, `go build ./...`, `golangci-lint run`, `mise run test`, `mise run lint`, `mise run build`, `git diff --check`, and `git status --porcelain`. Inspect changes against declared scope; do not claim an independent reviewer if unavailable.
+
+
 **Verification commands:**
 - `mise exec -- go test ./...`
 - `mise exec -- go vet ./...`

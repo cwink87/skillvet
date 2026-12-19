@@ -83,3 +83,11 @@
 | `internal/skill/compare.go` | `CompareOptions`, `executeCompareSide`, `callCompareJudge` | Exposes customization for current/baseline execution and blind judge calls | Side and judge calls use their respective model arguments |
 | `internal/skill/review_test.go`, `eval_test.go`, `trigger_test.go`, `compare_test.go` | provider servers and command tests | Fail-to-pass request/header/customization tests; default behavior regressions | Existing servers capture typed requests/headers but not raw extension fields |
 | `internal/cli/run.go`, `internal/cli/run_test.go` | CLI dispatch and output | No Phase 1 changes; existing CLI tests prove contracts remain unchanged | No CLI flag/config surface is in scope |
+
+## Follow-up 11 context map
+
+- `internal/cli/run.go`: the four `new*Cmd` / `run*` pairs currently resolve flags and env separately, use a 60s Cobra default, and construct skill option structs. Add shared config resolution without altering non-LLM command paths.
+- `internal/skill/llm.go`: `LLMRequestCustomization`, `validateLLMRequestCustomization`, and `resolveLLMRequestCustomization` validate/merge fields; current case-different global/model header spellings both survive, violating intended model precedence. `postChatCompletion` includes untrusted HTTP error body text.
+- `internal/skill/review.go`: `reviewCacheKey` currently hashes prompt version, model, base URL, and bundle only; `Review` checks cache before calling the provider. Add versioned effective-customization isolation.
+- `internal/cli/run_test.go`, `internal/skill/llm_test.go`, `internal/skill/review_test.go`: existing fake providers and cache tests support fail-to-pass acceptance checks. CLI HTTP-error text assertions must change for LC13.
+- `README.md`, `.agents/skills/skillvet/`, `NOTES.md`, and `docs/spec/`: document the user-facing contract and track approvals and verification. Existing untracked idea skill and research documents are outside scope.

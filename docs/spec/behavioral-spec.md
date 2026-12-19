@@ -989,7 +989,7 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 
 ## Assumptions
 
-See `clarification-log.md` assumptions A1–A90.
+See `clarification-log.md` assumptions A1–A105.
 
 ## Glossary
 
@@ -1126,3 +1126,25 @@ Phase 1 adds no CLI flags, environment configuration, config files, help changes
 - **Request extension:** Additional JSON fields merged into the chat-completions request body.
 - **Reserved request field:** Protocol-critical top-level body field controlled by `skillvet`.
 - **Sensitive header:** Transport header that `skillvet` controls and rejects in customization.
+
+## LLM configuration and cache isolation (Phase 2)
+
+Phase 2 supersedes LC7's Phase 1-only exclusions of CLI configuration and cache-key changes; it preserves the other Phase 1 customization rules.
+
+- **LC8 — Configuration source:** `review`, `eval`, `trigger`, and `compare` accept `--llm-config <file>`; absent the flag, use `SKILLVET_LLM_CONFIG` if nonempty. No other file is discovered. Paths are relative to the working directory. Invalid configuration exits 2 with empty stdout; unreadable/missing config exits 3 with the existing command-specific pre-case JSON shape when requested. Both fail before provider calls.
+- **LC9 — JSON schema:** A UTF-8 JSON object accepts only optional `baseUrl`, `model`, `judgeModel`, `timeout` (nonempty strings, timeout a positive Go duration), `headers` (string map), `request` (object), and `models` (model-name map of objects with only `headers` and `request`). Reject duplicate keys, unknown structural fields, wrong types, structural nulls, reserved request fields and prohibited headers. Arbitrary valid JSON values, including null, are allowed within request objects; preserve JSON numbers. Reject API-key fields; credentials remain in `--api-key-file` or `SKILLVET_LLM_API_KEY`.
+- **LC10 — Precedence:** For connection defaults, explicitly supplied flags win over nonempty corresponding environment variables, then file values, then defaults. `SKILLVET_LLM_TIMEOUT` is a positive Go duration; timeout defaults to 60s. Explicit invalid values do not silently fall back. `--api-key-file` still overrides `SKILLVET_LLM_API_KEY`. Judge model defaults to the effective execution model. All configured overrides are validated before network requests.
+- **LC11 — Headers:** Expand `$NAME`, `${NAME}`, and `$$` in custom header values using the process environment; variable names use ASCII shell identifier syntax. Missing/empty references or malformed syntax are config errors. Expansion is nonrecursive and resulting values must satisfy existing HTTP header validation. No command is executed; `!command` is literal. Body values are not expanded. Model headers override global headers case-insensitively.
+- **LC12 — Review cache:** Use a new versioned key incorporating existing prompt/model/normalized base URL/bundle inputs plus canonical effective custom headers (case-insensitive names) and request extensions. Exclude the API key. Equivalent effective settings yield cache hits; changed effective settings miss; unused model overrides do not alter a key. Never read legacy keys, including for no customization. `--no-cache` behavior remains unchanged.
+- **LC13 — Security and compatibility:** Never log config/request bodies, header values, or credentials. Provider HTTP errors report the operation and status but omit the untrusted response body for every LLM command, even without config. `validate`, `lint`, and `audit` remain independent and do not load the config. Existing output schemas and exit contracts remain unchanged except the explicit error behavior above.
+
+### Acceptance criteria
+
+| ID | Requirement | Observable criterion |
+|----|-------------|----------------------|
+| AC65 | LC8–LC10 | Each LLM command loads config by flag or env, applies connection precedence and correct exit/error JSON behavior; invalid configurations cause zero calls. |
+| AC66 | LC9–LC11 | Strict JSON schema, numeric preservation, reserved fields, expansion/escaping/missing variables, no command execution, exact-model overrides, and case-insensitive header precedence are verified. |
+| AC67 | LC12 | Cache tests prove old-key misses, canonical equivalence hits, effective header/body changes miss, unused overrides do not affect keys, API-key changes do not affect keys, and no-cache bypasses. |
+| AC68 | LC13 | A provider echoing secrets/request content in an HTTP error does not expose them; existing CLI and non-LLM tests remain green with updated expected HTTP error text. |
+
+**Glossary:** Effective customization is the merged, interpolated headers and request extensions for the actual request model; structural fields are the config schema fields outside arbitrary request objects. Assumptions A98–A105 apply.

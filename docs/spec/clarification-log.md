@@ -168,3 +168,27 @@
 | A95 | Custom header names are case-insensitive for reserved/sensitive checks and duplicate-case conflicts within one layer; names/values must be non-empty HTTP token/value text without CR/LF. | Prevents header injection and ambiguous configuration. |
 | A96 | Reserved request fields are rejected at the top level only (`model`, `messages`, `temperature`, `stream`); nested fields may use those names. | Protects protocol-critical fields without over-constraining payloads such as `provider.plugins`. |
 | A97 | Customization does not change review cache keys, cache hits/writes, Pi behavior, output schemas, or exit contracts in Phase 1. | Cache-key integration is explicitly Phase 2; CLI behavior is unchanged. |
+
+## Follow-up 11 clarifications
+
+| ID | Type | Question | Answer | Resolution |
+|----|------|----------|--------|------------|
+| Q51 | Ambiguity | Config shape? | Explicit JSON with `baseUrl`, `model`, `judgeModel`, `timeout`, `headers`, `request`, and `models`; reject unknown fields and API keys; no auto-discovery. | Answered |
+| Q52 | Ambiguity | Missing/malformed header interpolation? | Fail closed on missing or empty variables and malformed references; support `$$` for a literal dollar; never execute `!command`. | Answered |
+| Q53 | Ambiguity | Previous review cache entries? | Invalidate all old keys; old files remain untouched and are not reused. | Answered |
+| Q54 | Incompleteness | Environment timeout override? | Add `SKILLVET_LLM_TIMEOUT`; `--timeout` > env > config > 60s. | Answered |
+| Q55 | Ambiguity | Config failure exit codes? | Invalid config exits 2; config-file I/O failures exit 3 with existing command-specific JSON shapes. | Answered |
+| Q56 | Security | Provider error bodies may echo credentials or request data; suppress them? | Omit all provider HTTP error bodies, including without config; retain operation and HTTP status. | Answered |
+
+## Follow-up 11 assumptions
+
+| ID | Assumption | Rationale |
+|----|------------|-----------|
+| A98 | `--llm-config` takes precedence over `SKILLVET_LLM_CONFIG`; without either no config file is read. Paths resolve against the working directory. | Explicit opt-in and predictable path behavior. |
+| A99 | Config is a UTF-8 JSON object; known connection fields are nonempty strings and timeout is a positive Go duration string; headers are string-to-string objects, request is an arbitrary JSON object, and each models entry has only headers/request objects. Unknown structural fields, duplicate JSON keys and invalid types are errors. Omitted fields default empty; explicit null is invalid for structural fields but allowed inside request extensions. | Catches typos and ambiguous config without restricting provider payloads. |
+| A100 | CLI flags override nonempty environment variables, which override config, then built-in defaults; explicit nonpositive timeout is invalid and cannot fall back. Judge model defaults to the effective execution model if not specified. API-key-file overrides API-key env; neither key nor key-file may be declared in config. | Aligns with Q51/Q54 and existing authentication contracts. |
+| A101 | Header interpolation recognizes `$NAME` and `${NAME}` for shell-style ASCII variable names, and `$$` for a literal dollar. Empty/unset variables and malformed references fail; expansions are nonrecursive; `!command` is literal and is never executed. Expanded headers must pass existing HTTP header validation. | Fail-closed, portable, and non-executing. |
+| A102 | Config is validated before provider calls, including all model overrides even if unused; config diagnostics identify fields but never include values, headers, secrets, or full request bodies. | Avoids partial operations and secret disclosure. |
+| A103 | Model-level headers override global headers case-insensitively, preserving Phase 1's intended precedence despite casing differences. | HTTP field names are case-insensitive; current resolver incorrectly retains both spellings. |
+| A104 | Review cache keys include a version marker, existing prompt/model/base URL/bundle components, and canonical effective request extensions and case-normalized custom headers; API keys are excluded. Old keys are not read. Equivalent effective settings produce the same key; changed effective settings miss. | Prevents reuse across incompatible requests while honoring Q53. |
+| A105 | No config path means no file access. A config-file I/O error emits the command's existing pre-case exit-3 JSON shape when `--json` is selected; invalid config/env returns 2, prints a diagnostic to stderr, and leaves stdout empty. | Aligns with Q55 and existing output contracts. |

@@ -33,8 +33,9 @@ mise run build
 ./skillvet lint --json ./my-skill
 ./skillvet audit --json ./skill-a ./skill-b
 
-# Opt-in LLM review with an OpenAI-compatible endpoint.
+# Opt-in LLM review with an OpenAI-compatible endpoint or shared config.
 ./skillvet review --base-url http://localhost:11434/v1 --model qwen2.5:14b-instruct --json ./my-skill
+./skillvet review --llm-config ./llm-config.json --json ./my-skill
 
 # Behavioral eval cases from <skill>/evals/evals.json.
 ./skillvet eval --base-url http://localhost:11434/v1 --model qwen2.5:14b-instruct --json ./my-skill
@@ -55,7 +56,8 @@ mise run build
 - `lint`, `audit`, and `review` exit `0` with findings unless `--strict` is passed (`1`). Input/prerequisite/provider errors exit `3` and take precedence over `1`. Field-level validation errors do not block these commands.
 - `audit` and `validate` do not recurse; pass every skill directory explicitly. Duplicate paths in `audit` are deduplicated by cleaned absolute path.
 - `review`, `eval`, and `trigger` accept exactly one skill directory; `compare` accepts exactly two (`<current> <baseline>`). No network call is made unless base URL and model are configured. Flags override environment variables. API keys belong in a plain text `--api-key-file` (trimmed) or `SKILLVET_LLM_API_KEY`, never a CLI flag.
-- `review` uses prompt version `2` with 11 rubrics (v1's six plus `grounding-verification`, `scope-coherence`, `trigger-precision`, `recovery-gotchas`, and `reference-load-guidance`); version 2 invalidates version 1 cache entries. It appends /chat/completions unless the base URL already ends with it. Findings are advisory by default; caching is on by default under the XDG cache; pass `--no-cache` for a fresh provider call. License review is excluded.
+- `review` uses prompt version `2` with 11 rubrics (v1's six plus `grounding-verification`, `scope-coherence`, `trigger-precision`, `recovery-gotchas`, and `reference-load-guidance`). It appends /chat/completions unless the base URL already ends with it. Findings are advisory by default; caching is on by default under the XDG cache; cache keys include canonical effective custom headers and request extensions (API keys excluded), and all pre-customization cache keys are ignored. Pass `--no-cache` for a fresh provider call. License review is excluded.
+- `review`, `eval`, `trigger`, and `compare` share `--llm-config <file>` / `SKILLVET_LLM_CONFIG` for strict JSON connection defaults, custom headers, request extensions, and exact-model overrides. Precedence is flags > `SKILLVET_LLM_*`/`SKILLVET_LLM_TIMEOUT` > config > defaults; keys stay in `--api-key-file`/`SKILLVET_LLM_API_KEY`. Header values expand `$NAME`/`${NAME}`/`$$` fail-closed and never execute `!command`; body values stay literal; reserved request fields and sensitive headers are rejected before provider calls. Invalid config exits `2`; missing/unreadable config files exit `3`.
 - `eval` reads `<skill>/evals/evals.json` by default (`--evals` overrides). Input file paths are relative to the eval manifest's directory, so with the default manifest they live under `evals`. Manifest/schema errors abort before any provider call; per-case input, provider, judge, and verification errors are recorded on that case, remaining cases continue, and the final exit is `3`. Eval never caches.
 - `eval` repeat trials use `--runs N` and `--pass-threshold T` (default `1.0`); a case passes when no error occurred and `pass_rate >= T`. `--paired` runs each case with and without the skill bundle and reports `delta`, `gain`, and `regression`; a paired case fails on regression. Extended human/JSON fields appear only when `--runs > 1` or `--paired`; default single-run output is unchanged.
 - Eval case `verify` is a no-shell argv array. It is never executed unless `--allow-verify-scripts` is passed; without the flag, eval exits `2` before provider calls. With the flag, each run executes argv in the skill root with raw model output on stdin, `SKILLVET_CASE_ID` set, and `--timeout` per command. Exit 0 passes, nonzero fails the run, and start/timeout errors are case errors (exit `3`). `compare` ignores `verify`.
@@ -69,7 +71,8 @@ mise run build
 - **`validate` exits `1`:** fix the reported error codes (name, description, unknown field, metadata type, reference issues). Warnings such as long body or missing reference do not fail validation.
 - **`lint` reports sparse-body or reference findings:** add explicit guidance on reading/identifying inputs, verifying outputs, failure recovery, or when to load referenced files. These low-confidence heuristics are advisory.
 - **Any command exits `3`:** read stderr first. For `validate`, check path existence, directory type, and SKILL.md readability. For `review`/`eval`/`trigger`/`compare`, check base URL, model, API key file, network, timeout, provider schema, manifest, and input files.
-- **`review`, `eval`, `trigger`, or `compare` reports schema/provider errors:** the model returned invalid JSON or failed the required schema. Use a more instruction-following model, inspect the raw error, and retry; do not silently ignore the failure.
+- **`review`, `eval`, `trigger`, or `compare` reports schema/provider errors:** the model returned invalid JSON or failed the required schema. Provider HTTP errors include the operation and status but omit response bodies to avoid echoing sensitive data. Use a more instruction-following model, inspect the raw error, and retry; do not silently ignore the failure.
+- **An LLM command exits `2` or `3` because of config:** check `--llm-config`/`SKILLVET_LLM_CONFIG`, JSON schema, header `$NAME` interpolation, reserved request fields, sensitive headers, timeout values, and API-key file readability. Config failures occur before any provider call.
 - **`lint`/`audit`/`review` exit `1`:** findings were emitted. Fix them or report them; rerun without `--strict` if the user only wanted advisory output.
 - **`eval` exits `1`:** at least one case failed its threshold or regressed in paired mode. Inspect `output`, `assertions`, `judge`, `runs`, `paired`, and `assertion_hygiene` in `--json` output; fix the skill or the eval expectations and rerun.
 - **`trigger` exits `1`:** at least one case missed its trigger-rate threshold. Inspect per-case `trigger_rate` and run reasons; refine the skill name/description or the labeled trigger cases and rerun.
@@ -77,4 +80,4 @@ mise run build
 
 ## Reference
 
-Read [references/commands.md](references/commands.md) when you need exact flags, environment variables, exit codes, JSON schemas, eval/trigger manifest syntax, verification-script behavior, or compare judge details.
+Read [references/commands.md](references/commands.md) when you need exact flags, environment variables, exit codes, JSON schemas, eval/trigger manifest syntax, verification-script behavior, or compare judge details. Read [references/llm-config.md](references/llm-config.md) when you need LLM configuration schema, precedence, header interpolation, model overrides, error rules, or review cache-key details.

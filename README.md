@@ -66,6 +66,7 @@ skillvet eval --json --base-url http://localhost:11434/v1 --model llama3 ./my-sk
 skillvet eval --runs 3 --pass-threshold 0.67 --base-url http://localhost:11434/v1 --model llama3 ./my-skill
 skillvet eval --paired --json --base-url http://localhost:11434/v1 --model llama3 ./my-skill
 skillvet eval --allow-verify-scripts --base-url http://localhost:11434/v1 --model llama3 ./my-skill
+skillvet review --llm-config ./llm-config.json ./my-skill
 skillvet trigger --base-url http://localhost:11434/v1 --model llama3 ./my-skill
 skillvet compare --base-url http://localhost:11434/v1 --model llama3 ./current-skill ./baseline-skill
 skillvet --help
@@ -95,11 +96,12 @@ and `eval` require exactly one skill directory and only call the network when co
 | `--no-color` | Disable color output. |
 | `--strict` | Lint/audit/review only: exit `1` when any finding is emitted. |
 | `--evals` | Eval/trigger/compare: manifest JSON path (defaults: `<path>/evals/evals.json` for eval/compare, `<path>/evals/triggers.json` for trigger). |
-| `--base-url` | Review/eval: OpenAI-compatible provider base URL (env `SKILLVET_LLM_BASE_URL`). |
-| `--model` | Review/eval: execution/provider model name (env `SKILLVET_LLM_MODEL`). |
-| `--judge-model` | Eval only: judge model name (env `SKILLVET_LLM_JUDGE_MODEL`, defaults to `--model`). |
-| `--api-key-file` | Review/eval: file containing the provider API key (env fallback `SKILLVET_LLM_API_KEY`; secrets are not accepted as flags). |
-| `--timeout` | Review/eval: provider request timeout (default `60s`). |
+| `--base-url` | Review/eval/trigger/compare: OpenAI-compatible provider base URL (env `SKILLVET_LLM_BASE_URL`, then config `baseUrl`). |
+| `--model` | Review/eval/trigger/compare: execution/provider model name (env `SKILLVET_LLM_MODEL`, then config `model`). |
+| `--judge-model` | Eval/compare: judge model name (env `SKILLVET_LLM_JUDGE_MODEL`, then config `judgeModel`, default effective model). |
+| `--api-key-file` | Review/eval/trigger/compare: file containing the provider API key (env fallback `SKILLVET_LLM_API_KEY`; secrets are not accepted as flags or config). |
+| `--llm-config` | Review/eval/trigger/compare: path to an LLM configuration JSON file (env fallback `SKILLVET_LLM_CONFIG`; no automatic discovery). |
+| `--timeout` | Review/eval/trigger/compare: provider request timeout (flag > `SKILLVET_LLM_TIMEOUT` > config `timeout` > `60s`; must be positive). |
 | `--runs` | Eval/trigger: number of runs per case (default `1`, must be >= 1). |
 | `--pass-threshold` | Eval/trigger: case pass-rate threshold (eval default `1.0`; trigger default `0.5`; `0 < T <= 1`). |
 | `--paired` | Eval only: run each case with the skill and without the skill bundle. |
@@ -111,13 +113,13 @@ and `eval` require exactly one skill directory and only call the network when co
 Persistent flags (`--json`, `-q/--quiet`, `--no-color`) are order-independent relative
 to the subcommand and positional arguments. `--strict` and positional arguments are
 order-independent after the `lint`, `audit`, or `review` subcommand. Review local flags
-(`--strict`, `--base-url`, `--model`, `--api-key-file`, `--timeout`, `--no-cache`) and
-the path are order-independent after `review`. Eval local flags (`--evals`,
-`--base-url`, `--model`, `--judge-model`, `--api-key-file`, `--timeout`, `--runs`,
-`--pass-threshold`, `--paired`, `--allow-verify-scripts`) and the path are order-independent
-after `eval`. Trigger local flags and the path are order-independent after `trigger`;
-compare local flags and both paths are order-independent after `compare`. `--` terminates
-flag parsing.
+(`--strict`, `--base-url`, `--model`, `--api-key-file`, `--llm-config`, `--timeout`, `--no-cache`)
+and the path are order-independent after `review`. Eval local flags (`--evals`,
+`--base-url`, `--model`, `--judge-model`, `--api-key-file`, `--llm-config`, `--timeout`,
+`--runs`, `--pass-threshold`, `--paired`, `--allow-verify-scripts`) and the path are
+order-independent after `eval`. Trigger local flags and the path are order-independent
+after `trigger`; compare local flags and both paths are order-independent after
+`compare`. `--` terminates flag parsing.
 
 Color is enabled only when all of the following hold: `--no-color` is absent,
 `NO_COLOR` is unset/empty, `FORCE_COLOR` is unset/empty/`0` **or** stdout is a TTY
@@ -517,6 +519,62 @@ Description stopwords: `a, an, and, are, as, at, be, by, can, do, does, for, fro
 into, is, it, of, on, or, should, skill, skills, that, the, this, to, use, used, user,
 users, using, when, whenever, will, with, you, your`.
 
+## LLM configuration
+
+`review`, `eval`, `trigger`, and `compare` share provider-neutral LLM configuration.
+`--llm-config <file>` loads an explicit UTF-8 JSON object; otherwise
+`SKILLVET_LLM_CONFIG` supplies the path. There is no automatic config discovery.
+
+```json
+{
+  "baseUrl": "https://openrouter.ai/api/v1",
+  "model": "openrouter/auto",
+  "judgeModel": "openrouter/auto",
+  "timeout": "60s",
+  "headers": {
+    "HTTP-Referer": "https://example.com",
+    "X-Title": "$APP_TITLE"
+  },
+  "request": {
+    "provider": {"allow_fallbacks": true, "data_collection": "deny", "zdr": true},
+    "plugins": [{"id": "auto-router"}]
+  },
+  "models": {
+    "openrouter/auto": {
+      "headers": {"X-Route": "model-value"},
+      "request": {"provider": {"sort": "price"}}
+    }
+  }
+}
+```
+
+- Allowed structural fields are `baseUrl`, `model`, `judgeModel`, `timeout`,
+  `headers`, `request`, and `models`. Unknown fields, duplicate keys, wrong types,
+  structural nulls, empty required strings, non-positive durations, API-key fields,
+  reserved request fields (`model`, `messages`, `temperature`, `stream`), and sensitive
+  headers (`Content-Type`, `Authorization`) are rejected before any provider call.
+- `request` contains arbitrary JSON request extensions. Header maps are string maps.
+  Model overrides apply by exact model name; execution and judge requests select their
+  own effective overrides, and compare applies execution settings symmetrically to both
+  sides.
+- Precedence for connection settings is explicit CLI flag > corresponding environment
+  variable (`SKILLVET_LLM_BASE_URL`, `SKILLVET_LLM_MODEL`, `SKILLVET_LLM_JUDGE_MODEL`,
+  `SKILLVET_LLM_TIMEOUT`) > config file > defaults. `--api-key-file` overrides
+  `SKILLVET_LLM_API_KEY`; keys are never read from config. Invalid explicit values do
+  not silently fall back.
+- Header interpolation supports `$NAME`, `${NAME}`, and `$$` (literal dollar) using the
+  process environment. Missing/empty variables and malformed references are config
+  errors. Expansion is nonrecursive; body values are literal; `!command` values are
+  literal and never executed. Model headers override global headers case-insensitively.
+- Effective headers and request extensions merge: objects recursively, arrays and
+  scalars replaced, `null` treated as an ordinary value. Validation happens before any
+  provider request.
+- Invalid config exits `2` with a diagnostic to stderr and empty stdout. Missing or
+  unreadable config files exit `3` with the command's normal pre-case JSON shape when
+  `--json` is used. Diagnostics never include header values, API keys, or request bodies.
+- Provider HTTP errors report only the operation and status code; untrusted provider
+  response bodies are omitted from all LLM command errors.
+
 ## Review output
 
 `skillvet review <path>` accepts exactly one skill directory. It is opt-in: no network
@@ -526,14 +584,17 @@ never call the network.
 ### Provider configuration
 
 - Base URL/model: `--base-url`/`--model` flags override `SKILLVET_LLM_BASE_URL`/
-  `SKILLVET_LLM_MODEL`.
+  `SKILLVET_LLM_MODEL`, which override config `baseUrl`/`model`.
 - API key: `--api-key-file` (trimmed file content) overrides `SKILLVET_LLM_API_KEY`;
-  if neither is set, no `Authorization` header is sent. Secrets are never flags.
+  if neither is set, no `Authorization` header is sent. Secrets are never flags or config.
+- `--llm-config` / `SKILLVET_LLM_CONFIG` loads shared headers and request extensions;
+  see [LLM configuration](#llm-configuration).
 - Endpoint: trailing `/` is trimmed; `/chat/completions` is appended unless the base
   URL already ends with it.
 - Request: `POST` JSON `{model, temperature: 0, messages: [system, user]}` with
-  `Content-Type: application/json` and optional `Authorization: Bearer <key>`.
-- Timeout: `--timeout` (default `60s`; must be positive).
+  `Content-Type: application/json`, optional custom headers/request extensions, and
+  optional `Authorization: Bearer <key>`.
+- Timeout: `--timeout` > `SKILLVET_LLM_TIMEOUT` > config `timeout` > `60s`; must be positive.
 
 ### Review bundle
 
@@ -582,11 +643,13 @@ evidence, suggestion, severity, confidence.
 
 Caching is enabled by default. Cache directory is
 `$XDG_CACHE_HOME/skillvet/review` or `$HOME/.cache/skillvet/review` (disabled if
-neither env var is set). Key is SHA-256 of prompt version, model, normalized base URL,
-and bundle JSON; prompt version `2` invalidates version-1 cache entries. Cache files are
-`<key>.json` with mode `0600`. Cache hits skip HTTP;
-corrupt/invalid entries are treated as misses; cache read/write errors are ignored.
-`--no-cache` disables reads and writes.
+neither env var is set). Key is SHA-256 of the cache-key version, prompt version,
+model, normalized base URL, bundle JSON, canonical effective custom headers
+(case-insensitive names), and canonical effective request extensions. API keys are
+excluded; unused model overrides do not affect a request's key. All pre-customization
+cache keys are ignored (old cache files remain on disk). Cache files are `<key>.json`
+with mode `0600`. Cache hits skip HTTP; corrupt/invalid entries are treated as misses;
+cache read/write errors are ignored. `--no-cache` disables reads and writes.
 
 ### Review human output
 
@@ -673,8 +736,10 @@ must be a valid UTF-8 JSON object:
 ### Eval execution and judge
 
 - Provider configuration matches review (`--base-url`, `--model`, `--api-key-file`,
-  `--timeout`; env fallbacks). `--judge-model` / `SKILLVET_LLM_JUDGE_MODEL` overrides
-  the judge model and defaults to the execution model.
+  `--llm-config`, `--timeout`; env/config fallbacks). `--judge-model` /
+  `SKILLVET_LLM_JUDGE_MODEL` / config `judgeModel` overrides the judge model and defaults
+  to the execution model. Execution and judge requests each apply the exact-model
+  customization for their own model.
 - The execution system message contains instructions to complete the task using the skill
   bundle followed by the review bundle JSON. The eval manifest and all case input files
   are excluded from that bundle so expected outputs, assertions, and inputs are not sent
@@ -731,7 +796,7 @@ eval: ok
 eval: 1/3 cases passed
   pass extract-invoice
   fail edge-case: assertion contains failed: 42.00
-  error broken: eval provider returned HTTP 500: oops
+  error broken: eval provider returned HTTP 500
 ```
 
 - All pass: header `eval: ok`.
@@ -920,8 +985,8 @@ identity.
 
 - Eval manifest defaults to `<current>/evals/evals.json`; `--evals <file>` overrides it.
   Same case/input schema as eval; `verify` fields are ignored and never executed.
-- Provider flags/env match eval, including `--judge-model` (env
-  `SKILLVET_LLM_JUDGE_MODEL`, default execution model); no cache.
+- Provider flags/env/config match eval, including `--judge-model` (env
+  `SKILLVET_LLM_JUDGE_MODEL`, config `judgeModel`, default execution model); no cache.
 - Per case, current executes first then baseline, each with its own skill bundle and the
   same user message. Deterministic assertions are evaluated per side (`passed` is true
   when all assertions pass; vacuous true with none).
@@ -944,7 +1009,7 @@ compare: current 1, baseline 0, ties 0
 ```text
 compare: current 0, baseline 1, ties 0, errors 1
   baseline edge-case: baseline handles malformed rows better
-  error broken: compare provider returned HTTP 500: oops
+  error broken: compare provider returned HTTP 500
 ```
 
 - Header: `compare: current <C>, baseline <B>, ties <T>` plus `, errors <E>` when errors > 0.
