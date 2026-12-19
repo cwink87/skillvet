@@ -18,12 +18,13 @@ winner must be "A", "B", or "tie". Do not use markdown fences. Do not include an
 
 // CompareOptions configures a blind skill-version comparison.
 type CompareOptions struct {
-	BaseURL    string
-	Model      string
-	JudgeModel string
-	APIKey     string
-	Timeout    time.Duration
-	EvalsPath  string
+	BaseURL       string
+	Model         string
+	JudgeModel    string
+	APIKey        string
+	Timeout       time.Duration
+	EvalsPath     string
+	Customization LLMRequestCustomization
 }
 
 // CompareSideResult is the execution/assertion outcome for one skill version.
@@ -88,6 +89,10 @@ func Compare(currentArg, baselineArg string, opts CompareOptions) (res CompareRe
 	judgeModel := strings.TrimSpace(opts.JudgeModel)
 	if judgeModel == "" {
 		judgeModel = opts.Model
+	}
+	if err := validateLLMRequestCustomization(opts.Customization); err != nil {
+		res.Error = err.Error()
+		return res
 	}
 
 	currentAbs, currentDoc, errMsg := loadCompareSkill(currentArg)
@@ -290,10 +295,17 @@ func loadCompareSkill(pathArg string) (string, *parsedDocument, string) {
 func executeCompareSide(opts CompareOptions, system, userData string, c evalCase) (CompareSideResult, string) {
 	start := time.Now()
 	side := CompareSideResult{Assertions: make([]EvalAssertionResult, 0)}
+	headers, request, err := resolveLLMRequestCustomization(opts.Customization, opts.Model)
+	if err != nil {
+		side.DurationMS = time.Since(start).Milliseconds()
+		return side, err.Error()
+	}
 	output, usage, err := postChatCompletion(chatOptions{
 		BaseURL: opts.BaseURL,
 		APIKey:  opts.APIKey,
 		Timeout: opts.Timeout,
+		Headers: headers,
+		Request: request,
 	}, "compare", opts.Model, []chatMessage{
 		{Role: "system", Content: system},
 		{Role: "user", Content: userData},
@@ -325,10 +337,16 @@ func callCompareJudge(opts CompareOptions, judgeModel string, payload compareJud
 	if err != nil {
 		return "", "", "", fmt.Errorf("marshal compare judge request: %w", err)
 	}
+	headers, request, err := resolveLLMRequestCustomization(opts.Customization, judgeModel)
+	if err != nil {
+		return "", "", "", err
+	}
 	content, _, err := postChatCompletion(chatOptions{
 		BaseURL: opts.BaseURL,
 		APIKey:  opts.APIKey,
 		Timeout: opts.Timeout,
+		Headers: headers,
+		Request: request,
 	}, "compare judge", judgeModel, []chatMessage{
 		{Role: "system", Content: compareJudgeSystemPrompt},
 		{Role: "user", Content: string(data)},

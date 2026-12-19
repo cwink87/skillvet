@@ -504,3 +504,96 @@ func TestM4_M5_Compare_BlindJudgeAndSummary(t *testing.T) {
 		}
 	})
 }
+
+func TestLC3_Compare_CustomizationByModel(t *testing.T) {
+	cur := compareSkill(t, "cur-skill", "CURRENT_BODY\n")
+	base := compareSkill(t, "base-skill", "BASELINE_BODY\n")
+	writeCompareManifest(t, cur, evalManifestJSON(map[string]any{
+		"id":              "case",
+		"prompt":          "Say ok",
+		"expected_output": "ok",
+		"assertions": []map[string]any{
+			{"type": "contains", "value": "ok"},
+		},
+	}))
+	server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+		if call <= 2 {
+			return http.StatusOK, chatEnvelope("ok")
+		}
+		return http.StatusOK, chatEnvelope(compareJudgeContent("tie", "same", "both ok"))
+	})
+	opts := compareOpts(server.URL)
+	opts.JudgeModel = "judge-model"
+	opts.Customization = skill.LLMRequestCustomization{
+		Headers: map[string]string{"X-Global": "global"},
+		Request: map[string]any{"provider": map[string]any{"sort": "price"}},
+		Models: map[string]skill.LLMModelRequestCustomization{
+			"test-model": {
+				Headers: map[string]string{"X-Model": "exec"},
+				Request: map[string]any{
+					"provider": map[string]any{"sort": "throughput", "zdr": true},
+					"plugins":  []any{map[string]any{"id": "exec"}},
+				},
+			},
+			"judge-model": {
+				Headers: map[string]string{"X-Judge": "yes"},
+				Request: map[string]any{
+					"provider": map[string]any{"sort": "quality"},
+					"plugins":  []any{map[string]any{"id": "judge"}},
+				},
+			},
+		},
+	}
+	res := skill.Compare(cur, base, opts)
+	if res.Error != "" || res.Cases[0].Error != "" || server.Calls != 3 {
+		t.Fatalf("unexpected compare result: %+v calls=%d", res, server.Calls)
+	}
+	for _, call := range []int{0, 1, 2} {
+		if server.Headers[call].Get("X-Global") != "global" {
+			t.Fatalf("call %d missing global header: %q", call+1, server.Headers[call].Get("X-Global"))
+		}
+	}
+	if server.Headers[0].Get("X-Model") != "exec" || server.Headers[1].Get("X-Model") != "exec" || server.Headers[2].Get("X-Judge") != "yes" {
+		t.Fatalf("unexpected model headers: %#v", server.Headers)
+	}
+	for _, call := range []int{0, 1} {
+		provider := server.Raw[call]["provider"].(map[string]any)
+		if provider["sort"] != "throughput" || provider["zdr"] != true {
+			t.Fatalf("side %d provider not merged: %#v", call+1, provider)
+		}
+		plugins := server.Raw[call]["plugins"].([]any)
+		if len(plugins) != 1 || plugins[0].(map[string]any)["id"] != "exec" {
+			t.Fatalf("side %d plugins not replaced: %#v", call+1, plugins)
+		}
+	}
+	judgeProvider := server.Raw[2]["provider"].(map[string]any)
+	if judgeProvider["sort"] != "quality" || judgeProvider["zdr"] != nil {
+		t.Fatalf("judge override leaked or failed to merge: %#v", judgeProvider)
+	}
+	judgePlugins := server.Raw[2]["plugins"].([]any)
+	if len(judgePlugins) != 1 || judgePlugins[0].(map[string]any)["id"] != "judge" {
+		t.Fatalf("unexpected judge plugins: %#v", judgePlugins)
+	}
+}
+
+func TestLC4_Compare_InvalidCustomizationAborts(t *testing.T) {
+	cur := compareSkill(t, "cur-skill", "CURRENT_BODY\n")
+	base := compareSkill(t, "base-skill", "BASELINE_BODY\n")
+	writeCompareManifest(t, cur, evalManifestJSON(map[string]any{
+		"id":         "case",
+		"prompt":     "Say ok",
+		"assertions": []map[string]any{{"type": "contains", "value": "ok"}},
+	}))
+	server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+		return http.StatusOK, chatEnvelope("ok")
+	})
+	opts := compareOpts(server.URL)
+	opts.Customization = skill.LLMRequestCustomization{Headers: map[string]string{"Content-Type": "text/plain"}}
+	res := skill.Compare(cur, base, opts)
+	if !strings.Contains(res.Error, `global header "Content-Type" is reserved`) {
+		t.Fatalf("unexpected error: %q", res.Error)
+	}
+	if server.Calls != 0 {
+		t.Fatalf("expected no provider calls, got %d", server.Calls)
+	}
+}

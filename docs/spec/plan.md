@@ -672,3 +672,54 @@
 - `mise exec -- golangci-lint run`
 - `mise run test && mise run lint && mise run build`
 - `git status --porcelain`
+
+---
+
+## Follow-up 10 — LLM request customization core (Phase 1)
+
+**Scope:** implement the clarified library-core Phase 1 only: add a shared provider-neutral customization value; apply custom headers and request-body extensions at every existing `postChatCompletion` call; support global defaults plus exact-model overrides; reject reserved fields and sensitive headers before provider calls. No CLI flags, env/config loading, cache-key changes, Pi import, output/exit changes, or provider-specific behavior.
+
+**Declared file scope:**
+- `internal/skill/llm.go`
+- `internal/skill/llm_test.go` (new; package-internal merge/validation tests if needed)
+- `internal/skill/review.go`
+- `internal/skill/review_test.go`
+- `internal/skill/eval.go`
+- `internal/skill/eval_test.go`
+- `internal/skill/trigger.go`
+- `internal/skill/trigger_test.go`
+- `internal/skill/compare.go`
+- `internal/skill/compare_test.go`
+- `NOTES.md` (mark Phase 1 complete after verification)
+- `docs/spec/{behavioral-spec,clarification-log,context-map,plan,audit-log}.md`
+
+### Task P10-A — Customization model, validation, and merge semantics (LC1–LC6, AC60–AC63)
+
+**Tests first (`internal/skill/llm_test.go` or behavioral tests through a command helper, must fail before implementation):**
+- Effective headers: global only, model override, global/model merge, case-insensitive reserved/sensitive checks, duplicate-case conflict, invalid empty/token/CR-LF text, deterministic error text.
+- Effective request: global only, model override, nested object deep merge, array/scalar replacement, null ordinary value, nested same-name fields allowed, top-level reserved `model`/`messages`/`temperature`/`stream` rejected, deterministic error text.
+- Exact model selection and no mutation of the supplied customization value.
+
+**Implementation:** add shared customization types and a resolve/validate helper in `llm.go`; keep it provider-neutral and deterministic.
+
+### Task P10-B — Wire customization into all provider calls (LC1–LC6, AC60–AC63)
+
+**Tests first (must fail before implementation):**
+- `internal/skill/review_test.go`: custom header and nested body fields appear in review request; reserved header/field prevents provider call; default review remains unchanged.
+- `internal/skill/eval_test.go`: execution uses `Model` override, judge uses `JudgeModel` override, global applies to both; invalid customization aborts before provider calls; default unchanged.
+- `internal/skill/trigger_test.go`: request customization and validation boundary; default unchanged.
+- `internal/skill/compare_test.go`: both sides use execution-model settings; judge uses judge-model settings; shared global settings apply symmetrically; invalid customization aborts before calls; default unchanged.
+
+**Implementation:** add the customization field to each command option struct, validate once before prerequisites/provider calls, pass resolved headers/body to `chatOptions`, and extend `postChatCompletion` request assembly.
+
+### Task P10-C — Regression and documentation verification (LC7, AC64)
+
+**Checks:** full tests, vet, build, golangci-lint, `git status --porcelain`; confirm no CLI test/help/output changes and non-LLM commands unchanged. Update `NOTES.md` Phase 1 checkbox and `docs/spec/audit-log.md` with approvals, TDD evidence, inventory, requirements evidence, verification, and measurements.
+
+**Verification commands:**
+- `mise exec -- go test ./...`
+- `mise exec -- go vet ./...`
+- `mise exec -- go build ./...`
+- `mise exec -- golangci-lint run`
+- `mise run test && mise run lint && mise run build`
+- `git status --porcelain`

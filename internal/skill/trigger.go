@@ -30,6 +30,7 @@ type TriggerOptions struct {
 	EvalsPath     string
 	Runs          int
 	PassThreshold float64
+	Customization LLMRequestCustomization
 }
 
 // TriggerRunResult is the outcome of one trigger trial.
@@ -138,6 +139,10 @@ func Trigger(pathArg string, opts TriggerOptions) (res TriggerResult) {
 	}
 	if strings.TrimSpace(opts.Model) == "" {
 		res.Error = "trigger model is required"
+		return res
+	}
+	if err := validateLLMRequestCustomization(opts.Customization); err != nil {
+		res.Error = err.Error()
 		return res
 	}
 
@@ -263,10 +268,18 @@ func Trigger(pathArg string, opts TriggerOptions) (res TriggerResult) {
 func executeTriggerRun(opts TriggerOptions, userData string) TriggerRunResult {
 	start := time.Now()
 	run := TriggerRunResult{}
+	headers, request, err := resolveLLMRequestCustomization(opts.Customization, opts.Model)
+	if err != nil {
+		run.Error = err.Error()
+		run.DurationMS = time.Since(start).Milliseconds()
+		return run
+	}
 	content, usage, err := postChatCompletion(chatOptions{
 		BaseURL: opts.BaseURL,
 		APIKey:  opts.APIKey,
 		Timeout: opts.Timeout,
+		Headers: headers,
+		Request: request,
 	}, "trigger", opts.Model, []chatMessage{
 		{Role: "system", Content: triggerSystemPrompt},
 		{Role: "user", Content: userData},

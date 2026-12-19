@@ -2,6 +2,7 @@ package skill_test
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -27,6 +28,7 @@ type evalServer struct {
 	URL      string
 	Calls    int
 	Requests []evalRequest
+	Raw      []map[string]any
 	Headers  []http.Header
 	Paths    []string
 	Methods  []string
@@ -40,12 +42,16 @@ func newEvalServer(t *testing.T, respond func(call int, req evalRequest) (int, s
 		es.Methods = append(es.Methods, r.Method)
 		es.Paths = append(es.Paths, r.URL.Path)
 		es.Headers = append(es.Headers, r.Header.Clone())
+		body, _ := io.ReadAll(r.Body)
+		var raw map[string]any
+		_ = json.Unmarshal(body, &raw)
+		es.Raw = append(es.Raw, raw)
 		var req evalRequest
-		_ = json.NewDecoder(r.Body).Decode(&req)
+		_ = json.Unmarshal(body, &req)
 		es.Requests = append(es.Requests, req)
-		status, body := respond(es.Calls, req)
+		status, content := respond(es.Calls, req)
 		w.WriteHeader(status)
-		_, _ = w.Write([]byte(body))
+		_, _ = w.Write([]byte(content))
 	}))
 	t.Cleanup(srv.Close)
 	es.URL = srv.URL
@@ -1942,4 +1948,106 @@ func TestX2_Eval_VerifyExecution(t *testing.T) {
 			t.Fatalf("unexpected without-skill verify runs: %+v", c.Paired.WithoutSkill.Runs)
 		}
 	})
+}
+
+func TestLC3_Eval_CustomizationByModel(t *testing.T) {
+	dir := evalValidSkill(t)
+	writeEvalManifest(t, dir, evalManifestJSON(map[string]any{
+		"id":              "case",
+		"prompt":          "Say ok",
+		"expected_output": "ok",
+		"assertions": []map[string]any{
+			{"type": "contains", "value": "ok"},
+		},
+	}))
+	server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+		if call == 1 {
+			return http.StatusOK, chatEnvelope("ok")
+		}
+		return http.StatusOK, chatEnvelope(evalJudgeContent(true, "matches", "ok"))
+	})
+	opts := evalOpts(server.URL)
+	opts.JudgeModel = "judge-model"
+	opts.Customization = skill.LLMRequestCustomization{
+		Headers: map[string]string{"X-Global": "global"},
+		Request: map[string]any{
+			"provider": map[string]any{"sort": "price"},
+			"plugins":  []any{map[string]any{"id": "global"}},
+		},
+		Models: map[string]skill.LLMModelRequestCustomization{
+			"test-model": {
+				Headers: map[string]string{"X-Model": "exec"},
+				Request: map[string]any{
+					"provider": map[string]any{"sort": "throughput", "zdr": true},
+					"plugins":  []any{map[string]any{"id": "exec"}},
+					"extra":    true,
+				},
+			},
+			"judge-model": {
+				Headers: map[string]string{"X-Judge": "yes"},
+				Request: map[string]any{
+					"provider": map[string]any{"sort": "quality"},
+					"plugins":  []any{map[string]any{"id": "judge"}},
+				},
+			},
+		},
+	}
+	res := skill.Eval(dir, opts)
+	if res.Error != "" || res.Cases[0].Error != "" || !res.Cases[0].Passed || server.Calls != 2 {
+		t.Fatalf("unexpected eval result: %+v calls=%d", res, server.Calls)
+	}
+	for _, call := range []int{0, 1} {
+		if server.Headers[call].Get("X-Global") != "global" {
+			t.Fatalf("call %d missing global header: %q", call+1, server.Headers[call].Get("X-Global"))
+		}
+	}
+	if server.Headers[0].Get("X-Model") != "exec" || server.Headers[1].Get("X-Judge") != "yes" {
+		t.Fatalf("unexpected model headers: %#v %#v", server.Headers[0], server.Headers[1])
+	}
+	if server.Requests[0].Model != "test-model" || server.Requests[1].Model != "judge-model" {
+		t.Fatalf("unexpected models: %+v", server.Requests)
+	}
+	execProvider := server.Raw[0]["provider"].(map[string]any)
+	if execProvider["sort"] != "throughput" || execProvider["zdr"] != true {
+		t.Fatalf("unexpected execution provider: %#v", execProvider)
+	}
+	execPlugins := server.Raw[0]["plugins"].([]any)
+	if len(execPlugins) != 1 || execPlugins[0].(map[string]any)["id"] != "exec" {
+		t.Fatalf("unexpected execution plugins: %#v", execPlugins)
+	}
+	if server.Raw[0]["extra"] != true {
+		t.Fatalf("execution model field missing: %#v", server.Raw[0])
+	}
+	judgeProvider := server.Raw[1]["provider"].(map[string]any)
+	if judgeProvider["sort"] != "quality" || judgeProvider["zdr"] != nil {
+		t.Fatalf("judge model override leaked or failed to merge: %#v", judgeProvider)
+	}
+	judgePlugins := server.Raw[1]["plugins"].([]any)
+	if len(judgePlugins) != 1 || judgePlugins[0].(map[string]any)["id"] != "judge" {
+		t.Fatalf("unexpected judge plugins: %#v", judgePlugins)
+	}
+	if _, ok := server.Raw[1]["extra"]; ok {
+		t.Fatalf("execution-only field leaked to judge: %#v", server.Raw[1])
+	}
+}
+
+func TestLC4_Eval_InvalidCustomizationAborts(t *testing.T) {
+	dir := evalValidSkill(t)
+	writeEvalManifest(t, dir, evalManifestJSON(map[string]any{
+		"id":         "case",
+		"prompt":     "Say ok",
+		"assertions": []map[string]any{{"type": "contains", "value": "ok"}},
+	}))
+	server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+		return http.StatusOK, chatEnvelope("ok")
+	})
+	opts := evalOpts(server.URL)
+	opts.Customization = skill.LLMRequestCustomization{Models: map[string]skill.LLMModelRequestCustomization{
+		"test-model": {Request: map[string]any{"model": "other"}},
+	}}
+	res := skill.Eval(dir, opts)
+	if !strings.Contains(res.Error, `model "test-model" request field "model" is reserved`) {
+		t.Fatalf("unexpected error: %q", res.Error)
+	}
+	assertEvalNoCalls(t, server)
 }

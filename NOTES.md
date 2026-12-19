@@ -14,7 +14,7 @@ Various information, data, and ideas.
 
 Goal: allow provider-neutral connection, header, and request-body customization for all LLM commands—for example, carrying OpenRouter routing and plugin settings from Pi—without hard-coding provider-specific behavior.
 
-- [ ] **Phase 1 — request customization core**
+- [x] **Phase 1 — request customization core**
   - Extend shared LLM options with custom headers and request-body extensions applied in `postChatCompletion` for `review`, `eval`, `trigger`, and `compare`.
   - Support config-level defaults plus per-model overrides; deep-merge objects and replace arrays.
   - Reject reserved request fields (`model`, `messages`, `temperature`, `stream`) and sensitive headers (`Content-Type`, `Authorization`).

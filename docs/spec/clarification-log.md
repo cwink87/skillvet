@@ -147,3 +147,24 @@
 | A88 | Compare maps winner back to current/baseline/tie; execution or judge errors set case error and winner `""`; summary reports total_cases/current_wins/baseline_wins/ties/error_cases. | Clear per-case and aggregate comparison outcomes. |
 | A89 | Compare exits 0 when comparison runs without errors regardless of wins/ties, 2 usage/config, 3 input/provider/judge error; pre-case exit-3 JSON prints `{current,baseline,cases:[],summary:zeros}`; exit-2 prints nothing to stdout. | Comparison is a report; errors are explicit and non-zero. |
 | A90 | Trigger and compare help/root/concise help list their commands/flags/env/exit codes/URL; eval help lists `--allow-verify-scripts`; color/quiet rules follow existing commands; no new network calls in validate/lint/audit. | Consistent CLI quality and backward compatibility. |
+
+## Follow-up 10 clarifications
+
+| ID | Type (inconsistency / ambiguity / incompleteness) | Question | Answer | Resolution |
+|----|---------------------------------------------------|----------|--------|------------|
+| Q47 | Ambiguity | Does Phase 1 add a user-facing CLI/config surface? | No; library core only. Add reusable customization types and wire them through existing LLM operations without new CLI flags or env loading. | Answered |
+| Q48 | Ambiguity | How are headers and request extensions represented? | One combined customization value containing global headers, global request extensions, and per-model overrides. | Answered |
+| Q49 | Ambiguity | Does null delete inherited fields during deep merge? | No; plain merge. Objects merge recursively; arrays and scalars replace; null is an ordinary JSON value. | Answered |
+| Q50 | Ambiguity | When are invalid customizations rejected? | Fail before provider calls with a clear error naming the offending field; no partial request stream. | Answered |
+
+## Follow-up 10 assumptions
+
+| ID | Assumption | Rationale |
+|----|------------|-----------|
+| A91 | Phase 1 is library-core only; no CLI flag, environment variable, config file, help text, or user-visible output changes. | Matches clarified scope and preserves Phase 2 separation. |
+| A92 | The combined customization value has global headers and request extensions plus per-model header and request overrides; absent values mean no customization. | Keeps one provider-neutral value for transport metadata and body extensions. |
+| A93 | Effective headers merge global then per-model; effective request extensions merge global then per-model. Object maps merge recursively, arrays and scalars replace, and null does not delete. | Directly implements clarified plain deep-merge semantics. |
+| A94 | Per-model selection uses exact equality against the effective model name actually sent (`Model` or judge `JudgeModel`); no wildcards or aliases in Phase 1. | Predictable and avoids hidden provider semantics. |
+| A95 | Custom header names are case-insensitive for reserved/sensitive checks and duplicate-case conflicts within one layer; names/values must be non-empty HTTP token/value text without CR/LF. | Prevents header injection and ambiguous configuration. |
+| A96 | Reserved request fields are rejected at the top level only (`model`, `messages`, `temperature`, `stream`); nested fields may use those names. | Protects protocol-critical fields without over-constraining payloads such as `provider.plugins`. |
+| A97 | Customization does not change review cache keys, cache hits/writes, Pi behavior, output schemas, or exit contracts in Phase 1. | Cache-key integration is explicitly Phase 2; CLI behavior is unchanged. |

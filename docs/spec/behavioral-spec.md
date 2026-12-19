@@ -1025,3 +1025,104 @@ See `clarification-log.md` assumptions A1–A90.
 - **Eval judge:** LLM call comparing actual output to `expected_output`, returning `{passed, reason, evidence}`.
 - **Eval manifest:** JSON file (`evals/evals.json` by default) containing the `cases` array.
 - **Eval input file:** Text file referenced by a case, resolved relative to the eval manifest directory and included in the user message.
+
+## LLM request customization core (Phase 1 library capability)
+
+### LC1 — Shared provider customization
+
+All LLM operations (`review`, `eval`, `trigger`, `compare`) accept a provider-neutral customization value for custom request headers and request-body extensions. When the value is absent or empty, provider requests remain exactly as before.
+
+### LC2 — Combined customization
+
+The customization value contains:
+- global custom headers;
+- global request-body extensions;
+- per-model overrides, each containing optional headers and request-body extensions.
+
+### LC3 — Effective customization selection
+
+The effective customization for a request is selected by exact equality between the model name actually sent and a per-model key. The execution model and judge model are selected independently. No wildcard, alias, provider-specific interpretation, or fallback matching occurs in Phase 1.
+
+### LC4 — Merge semantics
+
+- Effective headers are global headers merged with the selected model's headers; model values win.
+- Effective request extensions are global extensions merged with the selected model's extensions; model values win.
+- Object maps merge recursively. Arrays and scalars replace inherited values. `null` is an ordinary JSON value and never deletes an inherited field.
+- Merging does not mutate the supplied customization value.
+
+### LC5 — Request application
+
+Custom headers are sent with each chat-completions request. Request extensions are merged into the request body without changing the existing required model, temperature, and messages. Reserved and sensitive fields are never silently ignored or overridden.
+
+### LC6 — Validation
+
+Before any provider call, the complete effective customization is validated:
+- Reserved top-level request fields are exactly `model`, `messages`, `temperature`, and `stream`. Nested fields with those names are allowed.
+- Sensitive header names are `Content-Type` and `Authorization`, compared case-insensitively.
+- Custom header names and values must be non-empty, use HTTP token/value text without CR/LF, and must not contain case-insensitive duplicate keys within one customization layer.
+- Invalid input produces a deterministic error naming the offending field and whether it came from the global or model layer. The operation aborts before any provider call; no partial request stream is sent.
+
+### LC7 — Compatibility
+
+Phase 1 adds no CLI flags, environment configuration, config files, help changes, output schema changes, cache-key changes, Pi import behavior, or provider-specific behavior. Existing non-LLM commands and all default LLM requests remain unchanged.
+
+## Behavioral obligations — LLM request customization
+
+### Constraints
+- Customization applies only to chat-completions requests made through the shared LLM provider helper.
+- Customization values are literal in Phase 1; no environment interpolation or command execution occurs.
+- The review cache key and cache behavior remain unchanged in Phase 1.
+
+### Invariants
+- Required request fields remain present and controlled by `skillvet`.
+- Execution and judge requests use their own exact-model effective customizations.
+- Compare applies shared execution-model settings to both current and baseline sides.
+- Validation completes before the first provider request.
+
+### Negative requirements
+- Must not allow custom fields to override `model`, `messages`, `temperature`, or `stream`.
+- Must not allow custom `Content-Type` or `Authorization` headers.
+- Must not mutate caller-provided customization values.
+- Must not interpret wildcards, provider-specific routing rules, or environment references in Phase 1.
+- Must not change CLI behavior, output schemas, exit codes, or non-LLM commands.
+- Must not change review cache keys in Phase 1.
+
+### Edge cases
+- Absent/empty customization is valid and produces the existing request.
+- A model override may affect only headers, only request extensions, or both.
+- A model override with the same model as another call site is selected independently per request.
+- Nested reserved field names (for example, an object under `provider` containing `model`) are allowed.
+- Case-different custom header spellings are treated as the same name.
+- Invalid global customization is rejected even when a model override would otherwise be valid.
+
+### Tie-breaking rules
+- Validation errors are deterministic and name the offending field and global/model layer.
+- When both layers contain the same valid header or request field, the model layer wins.
+
+### Exception and error handling
+- Invalid customization is a pre-provider failure. Existing command error semantics remain available to the caller; Phase 1 adds no CLI exit-code contract.
+
+## Non-functional requirements — LLM request customization
+
+- **Performance:** validation and merge work are linear in customization size and performed once per operation before requests.
+- **Security:** sensitive transport headers are rejected; no command execution or environment interpolation is performed; credentials are never added by customization.
+- **Maintainability:** one shared provider-neutral implementation serves all LLM commands and avoids provider-specific branching.
+- **Domain quality:** exact-model selection and deterministic merge semantics make request behavior auditable and reproducible.
+
+## Acceptance criteria — LLM request customization
+
+| ID | Requirement | Observable criterion / test idea |
+|----|-------------|----------------------------------|
+| AC60 | LC1–LC5 | Review, eval, trigger, and compare requests carry configured custom headers and request extensions; absent customization reproduces the exact existing request. |
+| AC61 | LC2–LC4 | Global/model header and body merge tests cover nested objects, array/scalar replacement, null as ordinary value, model precedence, and no caller-state mutation. |
+| AC62 | LC3, LC5 | Eval/compare execution calls use `Model` overrides and judge calls use `JudgeModel` overrides; compare sides share execution-model settings symmetrically. |
+| AC63 | LC6 | Reserved request fields and sensitive/invalid headers abort before any provider call with deterministic field-naming errors. |
+| AC64 | LC7 | No CLI behavior, output/exit, cache-key, non-LLM command, or default LLM request changes when customization is absent. |
+
+## Glossary — LLM request customization
+
+- **Customization:** Provider-neutral value containing global headers/body extensions and per-model overrides.
+- **Effective customization:** Selected and merged headers/body extensions for one request model.
+- **Request extension:** Additional JSON fields merged into the chat-completions request body.
+- **Reserved request field:** Protocol-critical top-level body field controlled by `skillvet`.
+- **Sensitive header:** Transport header that `skillvet` controls and rejects in customization.

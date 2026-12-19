@@ -619,3 +619,61 @@ all pass; build wrote ./skillvet
 - **Functional correctness:** 197/197 top-level tests pass; AC1–AC59 covered.
 - **Regressions:** 0 existing tests weakened; existing default command contracts preserved.
 - **Human calibration:** predicted all tests pass after implementation; actual 197/197 pass, 0 failures.
+
+## Follow-up 10 — LLM request customization core (Phase 1)
+
+**Approvals:** Phase 1 scope confirmed via clarifications Q47–Q50 (library core only; one combined customization value; plain deep merge with ordinary null; fail before provider calls). Behavioral spec additions (LC1–LC7, AC60–AC64, assumptions A91–A97), Follow-up 10 plan, and implementation gate approved before continuation to documentation/final verification.
+
+### TDD evidence
+
+1. **Task P10-A (customization model):** Added failing `TestLC1_CustomizationValidation` and `TestLC2_CustomizationEffectiveSelectionAndMerge`; `go test` failed on undefined `LLMRequestCustomization`/`LLMModelRequestCustomization`. Implemented shared validation and effective header/request resolution with deterministic plain deep merge and no caller mutation; tests passed.
+2. **Task P10-B (provider wiring):** Added failing customization tests for review, eval, trigger, and compare, including execution/judge model selection, merged provider fields, replaced plugin arrays, and invalid-customization aborts. Added `Customization` to all four command option structs, pre-provider validation, and resolved headers/body at all five `postChatCompletion` call sites. Fixed test-server body variable shadowing and compare side error return; all tests passed.
+3. **Task P10-C (verification):** Ran full tests, vet, build, lint, and file inventory. Removed the now-unused fixed `chatRequest` type after lint reported it. Updated `NOTES.md` Phase 1 checkbox, intent-brief status, and spec/audit records; final checks passed.
+
+### Changes
+
+- `internal/skill/llm.go` — provider-neutral `LLMRequestCustomization`/`LLMModelRequestCustomization`; deterministic validation of reserved request fields and sensitive/invalid/duplicate headers; effective global+exact-model header/body resolution; plain deep merge with array/scalar replacement and ordinary null; custom headers/body application in `postChatCompletion`; deterministic header ordering.
+- `internal/skill/llm_test.go` (new) — `TestLC1_CustomizationValidation`, `TestLC2_CustomizationEffectiveSelectionAndMerge`.
+- `internal/skill/review.go`, `eval.go`, `trigger.go`, `compare.go` — `Customization` option and pre-provider validation; resolved customization passed to execution and judge provider calls.
+- `internal/skill/review_test.go`, `eval_test.go`, `trigger_test.go`, `compare_test.go` — raw request capture and `TestLC3_*`/`TestLC4_*` acceptance tests.
+- `NOTES.md` — Phase 1 marked complete.
+- `docs/spec/{behavioral-spec,clarification-log,context-map,intent-brief,plan,audit-log}.md` — spec, clarification, grounding, plan, status, and audit updates.
+
+### Verification evidence
+
+```text
+$ mise exec -- go test -count=1 ./...
+ok  	github.com/cwink/skillvet/internal/cli	0.600s
+ok  	github.com/cwink/skillvet/internal/skill	0.904s
+
+$ mise exec -- go vet ./...
+(no output, exit 0)
+
+$ mise exec -- go build ./...
+(no output, exit 0)
+
+$ mise exec -- golangci-lint run
+0 issues.
+
+$ mise run test && mise run lint && mise run build
+all pass; build wrote ./skillvet
+```
+
+- Test count: 207 top-level `--- PASS` tests, 0 failures.
+- Targeted acceptance: `TestLC1_*`–`TestLC4_*` pass, covering validation, merge/selection, all LLM commands, and invalid-customization aborts.
+- File inventory: tracked changes match declared Follow-up 10 scope. Untracked `.agents/skills/idea-to-implementation/` and research docs remain untouched.
+- Review limitation: no independent reviewer/subagent was available; mechanical evidence consists of the targeted tests, full suite, vet, lint, build, and file inventory above.
+
+### Follow-up 10 requirement evidence
+
+| Requirement | Tests |
+|-------------|-------|
+| LC1–LC7 (AC60–AC64) | `TestLC1_CustomizationValidation`, `TestLC2_CustomizationEffectiveSelectionAndMerge`, `TestLC3_Review_Customization`, `TestLC3_Eval_CustomizationByModel`, `TestLC3_Trigger_Customization`, `TestLC3_Compare_CustomizationByModel`, `TestLC4_Review_InvalidCustomizationAborts`, `TestLC4_Eval_InvalidCustomizationAborts`, `TestLC4_Trigger_InvalidCustomizationAborts`, `TestLC4_Compare_InvalidCustomizationAborts` |
+| CLI/output compatibility (LC7) | Full unchanged CLI suite plus `golangci-lint`; no CLI files changed. |
+
+### Updated measurements
+
+- **Functional correctness:** 207/207 top-level tests pass; AC1–AC64 covered.
+- **Regressions:** 0 existing tests weakened; CLI, human/JSON output, exit codes, and non-LLM commands unchanged.
+- **Human calibration:** predicted all tests pass after implementation; actual 207/207 pass, 0 failures.
+- **Wall-clock / token cost:** not separately instrumented for this follow-up.

@@ -41,6 +41,7 @@ type EvalOptions struct {
 	PassThreshold      float64
 	Paired             bool
 	AllowVerifyScripts bool
+	Customization      LLMRequestCustomization
 }
 
 // EvalAssertionResult is the outcome of one deterministic output assertion.
@@ -271,6 +272,10 @@ func Eval(pathArg string, opts EvalOptions) (res EvalResult) {
 	if judgeModel == "" {
 		judgeModel = opts.Model
 	}
+	if err := validateLLMRequestCustomization(opts.Customization); err != nil {
+		res.Error = err.Error()
+		return res
+	}
 
 	abs, err := filepath.Abs(pathArg)
 	if err != nil {
@@ -454,10 +459,18 @@ func evalOneCase(c evalCase, opts EvalOptions, judgeModel, skillAbs, manifestDir
 func executeEvalRun(opts EvalOptions, judgeModel, skillAbs, system, userData string, c evalCase) EvalRunResult {
 	start := time.Now()
 	run := EvalRunResult{Assertions: make([]EvalAssertionResult, 0)}
+	headers, request, err := resolveLLMRequestCustomization(opts.Customization, opts.Model)
+	if err != nil {
+		run.Error = err.Error()
+		run.DurationMS = time.Since(start).Milliseconds()
+		return run
+	}
 	output, execUsage, err := postChatCompletion(chatOptions{
 		BaseURL: opts.BaseURL,
 		APIKey:  opts.APIKey,
 		Timeout: opts.Timeout,
+		Headers: headers,
+		Request: request,
 	}, "eval", opts.Model, []chatMessage{
 		{Role: "system", Content: system},
 		{Role: "user", Content: userData},
@@ -1073,10 +1086,16 @@ func callEvalJudge(opts EvalOptions, judgeModel, prompt, expected, actual string
 	if err != nil {
 		return nil, chatUsage{}, fmt.Errorf("marshal eval judge request: %w", err)
 	}
+	headers, request, err := resolveLLMRequestCustomization(opts.Customization, judgeModel)
+	if err != nil {
+		return nil, chatUsage{}, err
+	}
 	content, usage, err := postChatCompletion(chatOptions{
 		BaseURL: opts.BaseURL,
 		APIKey:  opts.APIKey,
 		Timeout: opts.Timeout,
+		Headers: headers,
+		Request: request,
 	}, "eval judge", judgeModel, []chatMessage{
 		{Role: "system", Content: evalJudgeSystemPrompt},
 		{Role: "user", Content: string(payload)},

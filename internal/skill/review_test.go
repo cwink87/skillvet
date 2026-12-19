@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -29,6 +30,7 @@ type reviewServer struct {
 	URL        string
 	Calls      int
 	Last       reviewRequest
+	LastRaw    map[string]any
 	LastHeader http.Header
 	LastMethod string
 	LastPath   string
@@ -42,12 +44,16 @@ func newReviewServer(t *testing.T, respond func(call int, req reviewRequest) (in
 		rs.LastMethod = r.Method
 		rs.LastPath = r.URL.Path
 		rs.LastHeader = r.Header.Clone()
+		body, _ := io.ReadAll(r.Body)
+		var raw map[string]any
+		_ = json.Unmarshal(body, &raw)
+		rs.LastRaw = raw
 		var req reviewRequest
-		_ = json.NewDecoder(r.Body).Decode(&req)
+		_ = json.Unmarshal(body, &req)
 		rs.Last = req
-		status, body := respond(rs.Calls, req)
+		status, content := respond(rs.Calls, req)
 		w.WriteHeader(status)
-		_, _ = w.Write([]byte(body))
+		_, _ = w.Write([]byte(content))
 	}))
 	t.Cleanup(srv.Close)
 	rs.URL = srv.URL
@@ -673,5 +679,76 @@ func TestV6_Review_PromptV2CacheInvalidation(t *testing.T) {
 	}
 	if server.Calls != 2 {
 		t.Fatalf("v2 cache should be reused, got %d calls", server.Calls)
+	}
+}
+
+func TestLC3_Review_Customization(t *testing.T) {
+	dir := makeSkill(t, "my-skill", "---\nname: my-skill\ndescription: \"Extract PDFs.\"\n---\nBody\n")
+	server := newReviewServer(t, func(call int, req reviewRequest) (int, string) {
+		return http.StatusOK, chatEnvelope(findingsContent())
+	})
+	opts := reviewOpts(server.URL)
+	opts.Customization = skill.LLMRequestCustomization{
+		Headers: map[string]string{"X-Global": "global", "X-Shared": "global"},
+		Request: map[string]any{
+			"provider": map[string]any{"sort": "price", "allow_fallbacks": true},
+			"plugins":  []any{map[string]any{"id": "global"}},
+		},
+		Models: map[string]skill.LLMModelRequestCustomization{
+			"test-model": {
+				Headers: map[string]string{"X-Model": "model", "X-Shared": "model"},
+				Request: map[string]any{
+					"provider": map[string]any{"sort": "throughput", "zdr": true},
+					"plugins":  []any{map[string]any{"id": "model"}},
+					"extra":    true,
+				},
+			},
+		},
+	}
+	res := skill.Review(dir, opts)
+	if res.Error != "" || server.Calls != 1 {
+		t.Fatalf("unexpected review result/calls: %+v calls=%d", res, server.Calls)
+	}
+	if got := server.LastHeader.Get("X-Global"); got != "global" {
+		t.Fatalf("missing global header: %q", got)
+	}
+	if got := server.LastHeader.Get("X-Shared"); got != "model" {
+		t.Fatalf("model header did not override global: %q", got)
+	}
+	if got := server.LastHeader.Get("X-Model"); got != "model" {
+		t.Fatalf("missing model header: %q", got)
+	}
+	if server.LastRaw == nil || server.LastRaw["model"] != "test-model" || server.LastRaw["temperature"] != float64(0) {
+		t.Fatalf("required request fields changed: %#v", server.LastRaw)
+	}
+	provider, ok := server.LastRaw["provider"].(map[string]any)
+	if !ok || provider["sort"] != "throughput" || provider["allow_fallbacks"] != true || provider["zdr"] != true {
+		t.Fatalf("provider not merged: %#v", server.LastRaw["provider"])
+	}
+	plugins, ok := server.LastRaw["plugins"].([]any)
+	if !ok || len(plugins) != 1 || plugins[0].(map[string]any)["id"] != "model" {
+		t.Fatalf("array not replaced: %#v", server.LastRaw["plugins"])
+	}
+	if server.LastRaw["extra"] != true {
+		t.Fatalf("model field missing: %#v", server.LastRaw)
+	}
+	if _, ok := server.LastRaw["messages"]; !ok {
+		t.Fatal("messages missing")
+	}
+}
+
+func TestLC4_Review_InvalidCustomizationAborts(t *testing.T) {
+	dir := makeSkill(t, "my-skill", "---\nname: my-skill\ndescription: \"Extract PDFs.\"\n---\nBody\n")
+	server := newReviewServer(t, func(call int, req reviewRequest) (int, string) {
+		return http.StatusOK, chatEnvelope(findingsContent())
+	})
+	opts := reviewOpts(server.URL)
+	opts.Customization = skill.LLMRequestCustomization{Headers: map[string]string{"Authorization": "Bearer custom"}}
+	res := skill.Review(dir, opts)
+	if !strings.Contains(res.Error, `global header "Authorization" is reserved`) {
+		t.Fatalf("unexpected error: %q", res.Error)
+	}
+	if server.Calls != 0 {
+		t.Fatalf("expected no provider calls, got %d", server.Calls)
 	}
 }

@@ -415,3 +415,64 @@ func TestT3_Trigger_ScoringAndSummary(t *testing.T) {
 		}
 	})
 }
+
+func TestLC3_Trigger_Customization(t *testing.T) {
+	dir := triggerValidSkill(t)
+	writeTriggerManifest(t, dir, triggerManifestJSON(map[string]any{
+		"id": "case", "query": "Extract PDF", "should_trigger": true,
+	}))
+	server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+		return http.StatusOK, chatEnvelope(triggerResponse(true, "matches"))
+	})
+	opts := triggerOpts(server.URL)
+	opts.Customization = skill.LLMRequestCustomization{
+		Headers: map[string]string{"X-Global": "global"},
+		Request: map[string]any{"provider": map[string]any{"sort": "price"}},
+		Models: map[string]skill.LLMModelRequestCustomization{
+			"test-model": {
+				Headers: map[string]string{"X-Model": "model"},
+				Request: map[string]any{
+					"provider": map[string]any{"sort": "throughput", "zdr": true},
+					"plugins":  []any{map[string]any{"id": "model"}},
+				},
+			},
+		},
+	}
+	res := skill.Trigger(dir, opts)
+	if res.Error != "" || len(res.Cases) != 1 || !res.Cases[0].Passed || server.Calls != 1 {
+		t.Fatalf("unexpected trigger result: %+v", res)
+	}
+	if server.Headers[0].Get("X-Global") != "global" || server.Headers[0].Get("X-Model") != "model" {
+		t.Fatalf("unexpected headers: %#v", server.Headers[0])
+	}
+	provider := server.Raw[0]["provider"].(map[string]any)
+	if provider["sort"] != "throughput" || provider["zdr"] != true {
+		t.Fatalf("unexpected provider: %#v", provider)
+	}
+	plugins := server.Raw[0]["plugins"].([]any)
+	if len(plugins) != 1 || plugins[0].(map[string]any)["id"] != "model" {
+		t.Fatalf("unexpected plugins: %#v", plugins)
+	}
+	if server.Raw[0]["model"] != "test-model" || server.Raw[0]["temperature"] != float64(0) {
+		t.Fatalf("required fields changed: %#v", server.Raw[0])
+	}
+}
+
+func TestLC4_Trigger_InvalidCustomizationAborts(t *testing.T) {
+	dir := triggerValidSkill(t)
+	writeTriggerManifest(t, dir, triggerManifestJSON(map[string]any{
+		"id": "case", "query": "Extract PDF", "should_trigger": true,
+	}))
+	server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+		return http.StatusOK, chatEnvelope(triggerResponse(true, "matches"))
+	})
+	opts := triggerOpts(server.URL)
+	opts.Customization = skill.LLMRequestCustomization{Request: map[string]any{"temperature": 1}}
+	res := skill.Trigger(dir, opts)
+	if !strings.Contains(res.Error, `global request field "temperature" is reserved`) {
+		t.Fatalf("unexpected error: %q", res.Error)
+	}
+	if server.Calls != 0 {
+		t.Fatalf("expected no provider calls, got %d", server.Calls)
+	}
+}

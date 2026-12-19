@@ -71,3 +71,15 @@
 - Spec's recommendations are partly subjective; resolved: only objective warnings (Q8, A6, A7).
 - Reference CLI sends validation errors to stderr and supports file paths; resolved: reports to stdout and directories only (Q9, Q11).
 - Research doc recommends `evals/evals.json` with prompts/expected outputs/assertions and mentions paired/repeated trials; resolved for eval v1: default `evals/evals.json` with `--evals` override, deterministic assertions + optional LLM judge, single run pass/fail, no cache; paired/repeat trials deferred (Q29–Q36, A45–A60).
+
+## Follow-up 10 context map
+
+| Path | Symbol / API | Role in change | Evidence |
+|------|--------------|----------------|----------|
+| `internal/skill/llm.go` | `chatOptions`, `LLMRequestCustomization`, `postChatCompletion` | Shared customization type, validation, effective header/body resolution, and request assembly for all LLM calls | All five provider calls construct `chatOptions`; the request body is assembled from required fields plus resolved extensions |
+| `internal/skill/review.go` | `ReviewOptions`, `callReviewProvider` | Exposes customization for review requests; cache behavior unchanged | `Review` passes BaseURL/APIKey/Timeout to `postChatCompletion` |
+| `internal/skill/eval.go` | `EvalOptions`, `executeEvalRun`, `callEvalJudge` | Exposes customization for execution and judge calls selected by their respective model names | Both calls construct `chatOptions` with different model arguments |
+| `internal/skill/trigger.go` | `TriggerOptions`, `executeTriggerRun` | Exposes customization for trigger requests | Each run constructs `chatOptions` |
+| `internal/skill/compare.go` | `CompareOptions`, `executeCompareSide`, `callCompareJudge` | Exposes customization for current/baseline execution and blind judge calls | Side and judge calls use their respective model arguments |
+| `internal/skill/review_test.go`, `eval_test.go`, `trigger_test.go`, `compare_test.go` | provider servers and command tests | Fail-to-pass request/header/customization tests; default behavior regressions | Existing servers capture typed requests/headers but not raw extension fields |
+| `internal/cli/run.go`, `internal/cli/run_test.go` | CLI dispatch and output | No Phase 1 changes; existing CLI tests prove contracts remain unchanged | No CLI flag/config surface is in scope |

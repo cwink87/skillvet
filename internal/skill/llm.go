@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 )
@@ -13,12 +14,6 @@ import (
 type chatMessage struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
-}
-
-type chatRequest struct {
-	Model       string        `json:"model"`
-	Temperature float64       `json:"temperature"`
-	Messages    []chatMessage `json:"messages"`
 }
 
 type chatResponse struct {
@@ -51,6 +46,168 @@ type chatOptions struct {
 	BaseURL string
 	APIKey  string
 	Timeout time.Duration
+	Headers map[string]string
+	Request map[string]any
+}
+
+// LLMRequestCustomization contains provider-neutral custom headers and request
+// extensions, with optional exact-model overrides.
+type LLMRequestCustomization struct {
+	Headers map[string]string
+	Request map[string]any
+	Models  map[string]LLMModelRequestCustomization
+}
+
+// LLMModelRequestCustomization overrides customization for one exact model name.
+type LLMModelRequestCustomization struct {
+	Headers map[string]string
+	Request map[string]any
+}
+
+var reservedLLMRequestFields = []string{"messages", "model", "stream", "temperature"}
+var sensitiveLLMHeaders = map[string]bool{"authorization": true, "content-type": true}
+
+func validateLLMRequestCustomization(customization LLMRequestCustomization) error {
+	if err := validateCustomHeaders("global", customization.Headers); err != nil {
+		return err
+	}
+	if err := validateCustomRequest("global", customization.Request); err != nil {
+		return err
+	}
+	modelNames := make([]string, 0, len(customization.Models))
+	for name := range customization.Models {
+		modelNames = append(modelNames, name)
+	}
+	sort.Strings(modelNames)
+	for _, name := range modelNames {
+		if name == "" {
+			return fmt.Errorf("invalid llm request customization: model key must be non-empty")
+		}
+		model := customization.Models[name]
+		if err := validateCustomHeaders("model "+fmt.Sprintf("%q", name), model.Headers); err != nil {
+			return err
+		}
+		if err := validateCustomRequest("model "+fmt.Sprintf("%q", name), model.Request); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateCustomHeaders(layer string, headers map[string]string) error {
+	names := make([]string, 0, len(headers))
+	for name := range headers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	seen := make(map[string]bool, len(headers))
+	for _, name := range names {
+		lower := strings.ToLower(name)
+		if seen[lower] {
+			return fmt.Errorf("invalid llm request customization: %s header %q is duplicated case-insensitively", layer, lower)
+		}
+		seen[lower] = true
+		if sensitiveLLMHeaders[lower] {
+			return fmt.Errorf("invalid llm request customization: %s header %q is reserved", layer, name)
+		}
+		if !validCustomHeaderName(name) || !validCustomHeaderValue(headers[name]) {
+			return fmt.Errorf("invalid llm request customization: %s header %q is invalid", layer, name)
+		}
+	}
+	return nil
+}
+
+func validateCustomRequest(layer string, request map[string]any) error {
+	for _, field := range reservedLLMRequestFields {
+		if _, ok := request[field]; ok {
+			return fmt.Errorf("invalid llm request customization: %s request field %q is reserved", layer, field)
+		}
+	}
+	return nil
+}
+
+func validCustomHeaderName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, r := range name {
+		if r > 0x7f {
+			return false
+		}
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case strings.ContainsRune("!#$%&'*+-.^_`|~", r):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func validCustomHeaderValue(value string) bool {
+	if value == "" {
+		return false
+	}
+	for _, r := range value {
+		if r < 0x20 || r > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+func resolveLLMRequestCustomization(customization LLMRequestCustomization, model string) (map[string]string, map[string]any, error) {
+	if err := validateLLMRequestCustomization(customization); err != nil {
+		return nil, nil, err
+	}
+	headers := make(map[string]string, len(customization.Headers))
+	for name, value := range customization.Headers {
+		headers[name] = value
+	}
+	request := mergeJSONMaps(customization.Request, nil)
+	if override, ok := customization.Models[model]; ok {
+		for name, value := range override.Headers {
+			headers[name] = value
+		}
+		request = mergeJSONMaps(request, override.Request)
+	}
+	return headers, request, nil
+}
+
+func mergeJSONMaps(base, override map[string]any) map[string]any {
+	merged := make(map[string]any, len(base)+len(override))
+	for key, value := range base {
+		merged[key] = copyJSONValue(value)
+	}
+	for key, value := range override {
+		if baseMap, ok := merged[key].(map[string]any); ok {
+			if overrideMap, ok := value.(map[string]any); ok {
+				merged[key] = mergeJSONMaps(baseMap, overrideMap)
+				continue
+			}
+		}
+		merged[key] = copyJSONValue(value)
+	}
+	return merged
+}
+
+func copyJSONValue(value any) any {
+	switch typed := value.(type) {
+	case map[string]any:
+		copied := make(map[string]any, len(typed))
+		for key, item := range typed {
+			copied[key] = copyJSONValue(item)
+		}
+		return copied
+	case []any:
+		copied := make([]any, len(typed))
+		for i, item := range typed {
+			copied[i] = copyJSONValue(item)
+		}
+		return copied
+	default:
+		return value
+	}
 }
 
 func normalizeChatEndpoint(baseURL string) string {
@@ -62,10 +219,13 @@ func normalizeChatEndpoint(baseURL string) string {
 }
 
 func postChatCompletion(opts chatOptions, label, model string, messages []chatMessage) (string, chatUsage, error) {
-	requestBody := chatRequest{
-		Model:       model,
-		Temperature: 0,
-		Messages:    messages,
+	requestBody := map[string]any{
+		"model":       model,
+		"temperature": 0,
+		"messages":    messages,
+	}
+	for key, value := range opts.Request {
+		requestBody[key] = value
 	}
 	data, err := json.Marshal(requestBody)
 	if err != nil {
@@ -77,6 +237,14 @@ func postChatCompletion(opts chatOptions, label, model string, messages []chatMe
 		return "", chatUsage{}, fmt.Errorf("build %s request: %w", label, err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	headerNames := make([]string, 0, len(opts.Headers))
+	for name := range opts.Headers {
+		headerNames = append(headerNames, name)
+	}
+	sort.Strings(headerNames)
+	for _, name := range headerNames {
+		req.Header.Set(name, opts.Headers[name])
+	}
 	if opts.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+opts.APIKey)
 	}

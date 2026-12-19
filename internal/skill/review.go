@@ -59,12 +59,13 @@ Return {"findings":[]} when nothing is wrong. Do not use markdown fences. Do not
 
 // ReviewOptions configures an LLM review request.
 type ReviewOptions struct {
-	BaseURL  string
-	Model    string
-	APIKey   string
-	Timeout  time.Duration
-	NoCache  bool
-	CacheDir string
+	BaseURL       string
+	Model         string
+	APIKey        string
+	Timeout       time.Duration
+	NoCache       bool
+	CacheDir      string
+	Customization LLMRequestCustomization
 }
 
 // ReviewFinding is a validated LLM rubric finding.
@@ -95,6 +96,10 @@ func Review(pathArg string, opts ReviewOptions) (res ReviewResult) {
 	}
 	if strings.TrimSpace(opts.Model) == "" {
 		res.Error = "review model is required"
+		return res
+	}
+	if err := validateLLMRequestCustomization(opts.Customization); err != nil {
+		res.Error = err.Error()
 		return res
 	}
 
@@ -436,10 +441,16 @@ func writeReviewCache(cacheDir, key string, findings []ReviewFinding) {
 }
 
 func callReviewProvider(opts ReviewOptions, bundleJSON string) (string, error) {
+	headers, request, err := resolveLLMRequestCustomization(opts.Customization, opts.Model)
+	if err != nil {
+		return "", err
+	}
 	content, _, err := postChatCompletion(chatOptions{
 		BaseURL: opts.BaseURL,
 		APIKey:  opts.APIKey,
 		Timeout: opts.Timeout,
+		Headers: headers,
+		Request: request,
 	}, "review", opts.Model, []chatMessage{
 		{Role: "system", Content: reviewSystemPrompt},
 		{Role: "user", Content: bundleJSON},
