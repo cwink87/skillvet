@@ -11,8 +11,8 @@
       ]
     },
     {
-      "id": "vetting-command-loop",
-      "prompt": "Which skillvet commands should you run first to vet an authored skill, and how should you handle validate errors versus lint/audit warnings? Answer concisely.",
+      "id": "verification-command-loop",
+      "prompt": "Which skillvet commands should you run first to verify an authored skill, and how should you handle validate errors versus lint/audit warnings? Answer concisely.",
       "expected_output": "Run skillvet validate first and fix every error, rerunning until it exits 0. Then run skillvet lint and skillvet audit with explicit skill directories and any sibling directories. Warnings and advisory findings do not make a skill invalid; use --strict only when a gate is requested.",
       "assertions": [
         {"type": "contains", "value": "skillvet validate"},
@@ -52,14 +52,15 @@
     },
     {
       "id": "update-and-exit-recovery",
-      "prompt": "When updating an existing skill, how should you edit it, how do you recover from failing post-edit or behavioral checks, and when should you avoid editing? Answer concisely.",
-      "expected_output": "Diagnose from concrete evidence, make the smallest coherent targeted edit to the description, procedure, grounding, verification, recovery, or gotchas, and preserve unaffected curated wording instead of rewriting the body wholesale. Add observed corrections to Gotchas, re-run skillvet validate after edits, re-run affected trigger or paired eval/compare checks, inspect exit codes and JSON fields, and report remaining issues. Do not edit when the user asked only for a vet report.",
+      "prompt": "When updating an existing skill, how should you edit it, how do you recover from failing post-edit or behavioral checks, and when should you avoid editing or defer to the skillvet skill? Answer concisely.",
+      "expected_output": "Diagnose from concrete evidence, make the smallest coherent targeted edit to the description, procedure, grounding, verification, recovery, or gotchas, and preserve unaffected curated wording instead of rewriting the body wholesale. Add observed corrections to Gotchas, re-run skillvet validate after edits, re-run affected trigger or paired eval/compare checks, inspect exit codes and JSON fields, and report remaining issues. For a standalone check-only or report-only request, do not edit; use the skillvet skill or report exact commands, exit codes, and findings.",
       "assertions": [
         {"type": "regex", "value": "(?i)diagnos|evidence"},
         {"type": "regex", "value": "(?i)targeted|smallest|minimal"},
         {"type": "regex", "value": "(?i)preserv|curated"},
         {"type": "regex", "value": "(?i)re-?run"},
-        {"type": "regex", "value": "(?i)report|remaining"}
+        {"type": "regex", "value": "(?i)report|remaining"},
+        {"type": "regex", "value": "(?i)skillvet skill|check-only|report-only|standalone"}
       ]
     }
   ]

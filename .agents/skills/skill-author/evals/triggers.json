@@ -3,7 +3,7 @@
     {"id": "create-from-runbook", "query": "Create a new agent skill from our deployment runbook.", "should_trigger": true, "split": "train"},
     {"id": "turn-checklist-into-skill", "query": "Turn this repo's release checklist into a SKILL.md.", "should_trigger": true, "split": "train"},
     {"id": "update-triggering", "query": "Update my existing skill so it triggers more reliably.", "should_trigger": true, "split": "train"},
-    {"id": "fix-validation-findings", "query": "My skill fails validation; fix the SKILL.md and vet it with skillvet.", "should_trigger": true, "split": "train"},
+    {"id": "fix-validation-findings", "query": "My skill fails validation; fix the SKILL.md and verify it with skillvet.", "should_trigger": true, "split": "train"},
     {"id": "add-trigger-cases", "query": "Add trigger test cases and improve this skill's description.", "should_trigger": true, "split": "train"},
     {"id": "refine-instructions", "query": "Refine this skill's instructions with grounding and verification steps.", "should_trigger": true, "split": "train"},
     {"id": "write-internal-api-skill", "query": "Write a skill that teaches an agent our internal API workflow.", "should_trigger": true, "split": "validation"},
@@ -18,7 +18,7 @@
     {"id": "lint-readme-markdown", "query": "Lint my Markdown README files.", "should_trigger": false, "split": "train"},
     {"id": "audit-agents-md", "query": "Audit our repo's AGENTS.md instructions.", "should_trigger": false, "split": "validation"},
     {"id": "compare-two-prompts", "query": "Compare two prompts with an LLM judge.", "should_trigger": false, "split": "validation"},
-    {"id": "run-only-lint", "query": "Run skillvet lint on this skill and show advisory findings.", "should_trigger": false, "split": "validation"},
+    {"id": "review-only-report", "query": "Vet this skill with skillvet review and report the findings without changing anything.", "should_trigger": false, "split": "validation"},
     {"id": "explain-progressive-disclosure", "query": "Explain progressive disclosure in Agent Skills.", "should_trigger": false, "split": "validation"}
   ]
 }

@@ -1,11 +1,11 @@
 ---
 name: skill-author
-description: Use this skill when creating, updating, refining, or vetting an Agent Skill directory—turning real project expertise into a compact SKILL.md, references, assets, scripts, trigger cases, and eval cases, and checking it with skillvet. Trigger for requests like "create a skill for this workflow", "turn this runbook into SKILL.md", "update or fix my skill", "improve this skill's description or trigger precision", "add evals or trigger cases", or "vet and revise this skill". Use when work needs grounded authoring, progressive disclosure, trigger testing, paired evaluation, or validation loops. Do NOT trigger for running an existing skillvet check without authoring or revising a skill—use the skillvet skill instead—or for general code/feature development, one-off prompt answers, or unrelated code review.
+description: Use this skill when creating, updating, or refining an Agent Skill directory—turning real project expertise into a compact SKILL.md, references, assets, scripts, trigger cases, and eval cases, with skillvet checks as the authoring verification loop. Trigger for requests like "create a skill for this workflow", "turn this runbook into SKILL.md", "update or fix my skill", "improve this skill's description or trigger precision", "add evals or trigger cases", or "create and verify this skill". Use when work needs grounded authoring, progressive disclosure, trigger testing, paired evaluation, or validation loops. Do NOT trigger for standalone skillvet checks or reports that do not create or revise a skill—use the skillvet skill instead—or for general code/feature development, one-off prompt answers, or unrelated code review.
 ---
 
 # Author Agent Skills
 
-Create, update, and vet Agent Skill directories grounded in real domain knowledge and the agentskills.io format. Use `skillvet` as the mechanical and behavioral oracle.
+Create and revise Agent Skill directories grounded in real domain knowledge and the agentskills.io format. Use `skillvet` as the mechanical and behavioral oracle during authoring.
 
 ## Core rules
 
@@ -21,13 +21,13 @@ Create, update, and vet Agent Skill directories grounded in real domain knowledg
 
 ### 1. Choose the job and ground the target
 
-Decide whether the user wants to **create**, **update**, or **vet** a skill. Read the target files and nearby sibling skills before proposing edits.
+Decide whether the user wants to **create** a new skill or **update/revise** an existing one. Read the target files and nearby sibling skills before proposing edits.
 
 - **Create:** collect real source material and write a fact sheet covering: user intents; required inputs and how to locate/read them; ordered steps; output format and constraints; verification checks; failure paths and fallbacks; environment gotchas; applicability boundaries; and whether a script is truly needed. If no real material exists, ask for one example task, runbook, schema, or repo location before writing.
 - **Update:** first capture the concrete failing signal (validation error, lint/review finding, trigger miss, eval failure, regression, or user correction). Map it to the description, procedure, grounding, verification, recovery, reference-loading guidance, or gotcha that caused it. Keep unaffected wording intact.
-- **Vet:** run the checks read-only and report findings first. Edit only when the user asks for fixes or the request explicitly combines vetting with revision.
+- **Check-only/report-only requests:** if the user asks only to run skillvet or report findings without creating or revising a skill, do not edit anything. Defer standalone CLI usage/configuration to the `skillvet` skill when available, or run the requested check read-only and report exact commands, exit codes, and output.
 
-**Exit criterion:** source facts are traceable to real material, and the exact files/behaviors in scope are identified.
+**Exit criterion:** source facts are traceable to real material, the exact files/behaviors in scope are identified, and the request is either an authoring change or a read-only check handoff.
 
 ### 2. Draft or revise the skill files
 
@@ -39,11 +39,11 @@ Decide whether the user wants to **create**, **update**, or **vet** a skill. Rea
 
 **Exit criterion:** files are internally consistent, every reference has explicit load guidance, and no generic filler or ungrounded claims were added.
 
-### 3. Vet with skillvet
+### 3. Verify with skillvet
 
 Locate the binary: prefer `skillvet` on `PATH`; inside the skillvet repository run `mise run build` and use the repo-local `skillvet` binary. Capture exact command, exit code, stdout, and stderr.
 
-Run spec and hygiene checks first:
+Run validation first and fix every error, rerunning until it exits 0. Then run lint and audit with explicit skill and sibling directories:
 
 ```sh
 skillvet validate <skill-dir>
@@ -60,11 +60,11 @@ skillvet review <skill-dir>
 skillvet compare <current-skill> <baseline-skill>
 ```
 
-- Fix every `validate` error before deeper checks; warnings are advisory and never make a skill invalid.
+- `validate` errors must be fixed before deeper checks; warnings and advisory findings never make a skill invalid.
 - Use `--strict` only when the user requests a gate. Advisory findings are not validation failures.
 - LLM commands need a provider (`--base-url` and `--model`, or shared `--llm-config`/`SKILLVET_LLM_CONFIG`). API keys belong in `--api-key-file` or `SKILLVET_LLM_API_KEY`, never in flags or config fields. Use `--json` when parsing results.
 - Pass `--allow-verify-scripts` only after explicit user approval to run case-level verification commands.
-- Read references/skillvet-vetting.md before running these commands or diagnosing exit codes, manifests, and JSON output.
+- Read references/skillvet-verification.md before running these commands or diagnosing exit codes, manifests, and JSON output.
 
 **Exit criterion:** `validate` exits 0; lint/audit findings are triaged; requested trigger/eval/review/compare checks ran or the reason they were skipped is recorded.
 
@@ -87,7 +87,7 @@ skillvet compare <current-skill> <baseline-skill>
 
 ### 5. Finish
 
-Re-run `skillvet validate` after the final edit and re-run any affected checks. Report files changed, exact commands and exit codes, what was verified versus not verified, and remaining risks. If the user asked only for a vet report, do not edit the skill.
+Re-run `skillvet validate` after the final edit and re-run any affected checks. Report files changed, exact commands and exit codes, what was verified versus not verified, and remaining risks. If the user asked only for a check or report, do not edit the skill; report exact commands, exit codes, and findings, and defer standalone skillvet usage questions to the `skillvet` skill.
 
 ## Gotchas
 
@@ -108,4 +108,4 @@ Re-run `skillvet validate` after the final edit and re-run any affected checks. 
 
 Read [references/authoring-guide.md](references/authoring-guide.md) when drafting or revising SKILL.md, optimizing a description, designing trigger/eval cases, or checking the authoring checklist; it includes the frontmatter/body template and evaluation/security rules.
 
-Read [references/skillvet-vetting.md](references/skillvet-vetting.md) before running skillvet or diagnosing its flags, manifests, exit codes, JSON shapes, and recovery paths.
+Read [references/skillvet-verification.md](references/skillvet-verification.md) before running skillvet or diagnosing its flags, manifests, exit codes, JSON shapes, and recovery paths.

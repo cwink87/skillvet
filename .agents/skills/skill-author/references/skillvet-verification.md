@@ -1,6 +1,6 @@
-# skillvet vetting guide
+# skillvet verification guide
 
-Read this before running `skillvet` or diagnosing its command results. `skillvet` validates Agent Skills directories against the agentskills.io specification and provides separate lint, corpus audit, LLM review, behavioral eval, trigger, and comparison commands.
+Read this during authoring verification, before running `skillvet`, or when diagnosing its command results. `skillvet` validates Agent Skills directories against the agentskills.io specification and provides separate lint, corpus audit, LLM review, behavioral eval, trigger, and comparison commands.
 
 ## Locate the binary and paths
 
