@@ -1,0 +1,12 @@
+{
+  "baseUrl": "https://openrouter.ai/api/v1",
+  "request": {
+    "provider": {
+      "allow_fallbacks": true,
+      "data_collection": "deny",
+      "require_parameters": true,
+      "sort": "price",
+      "zdr": true
+    }
+  }
+}
