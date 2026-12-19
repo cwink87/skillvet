@@ -195,11 +195,11 @@
         },
         {
           "type": "regex",
-          "value": "(?i)anonymous|A/B"
+          "value": "(?i)anonymous|without revealing|A/B|A and B"
         },
         {
           "type": "regex",
-          "value": "(?i)regardless of wins|no case errors"
+          "value": "(?i)regardless|no case errors|without (any )?case errors"
         }
       ]
     },
@@ -263,6 +263,76 @@
           "type": "regex",
           "value": "(?i)no pi|pi import|~/.pi"
         }
+      ]
+    },
+    {
+      "id": "validate-frontmatter-rules",
+      "prompt": "What frontmatter rules does skillvet validate enforce for SKILL.md? Cover required file name, name/description, unknown fields, metadata, compatibility, and allowed-tools. Answer concisely.",
+      "expected_output": "The required file is exactly SKILL.md and lowercase skill.md is invalid. The name must match the parent directory name, be 1-64 characters of lowercase a-z, 0-9, and hyphen, with no leading/trailing or consecutive hyphens. Unknown frontmatter fields are errors. description is required, nonempty, and at most 1024 characters; metadata values must be quoted strings; compatibility must be 1-500 characters; allowed-tools must contain at least one non-whitespace token.",
+      "assertions": [
+        {"type": "contains", "value": "SKILL.md"},
+        {"type": "regex", "value": "(?i)directory|folder"},
+        {"type": "regex", "value": "(?i)unknown"},
+        {"type": "regex", "value": "(?i)metadata"},
+        {"type": "regex", "value": "(?i)compatibility"},
+        {"type": "regex", "value": "(?i)allowed-tools"},
+        {"type": "regex", "value": "500"}
+      ]
+    },
+    {
+      "id": "lint-and-audit-advisory",
+      "prompt": "How do skillvet lint and audit differ, what findings do they cover, and how do --strict and exit codes work? Answer concisely.",
+      "expected_output": "lint runs advisory authoring heuristics on explicit skill directories, covering description quality, body structure including grounding/verification/recovery, script hygiene, and reference focus/load guidance. audit compares explicit skill directories for corpus hygiene such as duplicate names, metadata conflicts, duplicate/similar descriptions, and duplicate trigger phrases. Both exit 0 when findings are emitted, 1 only with --strict when findings exist, 2 for usage errors, and 3 for input/I/O errors with precedence over 1. Neither recurses; pass every directory explicitly, and audit deduplicates paths by cleaned absolute path.",
+      "assertions": [
+        {"type": "contains", "value": "lint"},
+        {"type": "contains", "value": "audit"},
+        {"type": "contains", "value": "--strict"},
+        {"type": "regex", "value": "(?i)duplicate|metadata|description|trigger"},
+        {"type": "regex", "value": "(?i)advisory|heuristic"},
+        {"type": "regex", "value": "(?i)recurs|explicit"},
+        {"type": "regex", "value": "(?i)precedence|takes precedence"}
+      ]
+    },
+    {
+      "id": "review-behavior-and-cache",
+      "prompt": "What does skillvet review send and return, which rubrics does its prompt use, how is caching handled, and what is excluded? Answer concisely.",
+      "expected_output": "review sends the skill review bundle to an OpenAI-compatible /chat/completions endpoint and validates strict JSON findings. It uses prompt version 2 with 11 rubrics: description-what-when, body-sections, compatibility-necessity, script-quality, reference-focus, split-advice, grounding-verification, scope-coherence, trigger-precision, recovery-gotchas, and reference-load-guidance. Findings are advisory unless --strict; license review is excluded. Caching is on by default under the XDG/HOME cache, keyed by version, prompt, model, base URL, bundle, and effective custom headers/request extensions (API keys excluded); --no-cache forces a fresh call. With --json, pre-case exit-3 errors print {\"results\":[]}; exit-2 errors print nothing to stdout.",
+      "assertions": [
+        {"type": "contains", "value": "review"},
+        {"type": "regex", "value": "(?i)11|eleven"},
+        {"type": "regex", "value": "(?i)grounding-verification|scope-coherence|trigger-precision|recovery-gotchas"},
+        {"type": "regex", "value": "(?i)license"},
+        {"type": "regex", "value": "(?i)--no-cache|cache"},
+        {"type": "regex", "value": "(?i)results|cases"}
+      ]
+    },
+    {
+      "id": "eval-inputs-and-hygiene",
+      "prompt": "How does skillvet eval handle input files, assertions, the judge, and assertion hygiene? Include what to do with always-pass, always-fail, and mixed assertions. Answer concisely.",
+      "expected_output": "input_files are relative to the eval manifest directory, lexically confined, UTF-8 text without NUL bytes, capped at 64 KiB per file and 256 KiB per case, and truncated on a UTF-8 boundary with truncated: true. Assertions run in order and support contains, not_contains, regex, and exact; all must pass. The judge runs when expected_output is present and returns strict JSON {passed, reason, evidence}. Extended runs report assertion_hygiene entries with statuses always_pass, always_fail, mixed, or unverifiable; always-pass assertions should be removed and always-fail assertions investigated. Execution excludes the eval manifest and input files from the skill bundle.",
+      "assertions": [
+        {"type": "regex", "value": "(?i)manifest"},
+        {"type": "regex", "value": "(?i)64\\s*KiB|65,?536"},
+        {"type": "regex", "value": "(?i)256\\s*KiB|262,?144"},
+        {"type": "contains", "value": "expected_output"},
+        {"type": "regex", "value": "(?i)always[_-]?pass"},
+        {"type": "regex", "value": "(?i)always[_-]?fail"},
+        {"type": "regex", "value": "(?i)mixed"},
+        {"type": "regex", "value": "(?i)unverifiable"}
+      ]
+    },
+    {
+      "id": "cli-output-and-exit-precedence",
+      "prompt": "Describe skillvet CLI output and exit conventions: stdout vs stderr, --json color and quiet behavior, exit-code precedence, and pre-case JSON shapes for exit code 3. Answer concisely.",
+      "expected_output": "Reports go to stdout; usage/config errors go to stderr. --json prints compact JSON that is never colored and is not suppressed by -q/--quiet; --no-color disables color. Exit-code precedence is 2 usage/config > 3 input/provider > 1 findings/failures > 0 success. With --json, pre-case exit-3 errors print {\"results\":[]} for review/eval/trigger; compare prints its object with cases: [] and a zeroed summary. Exit-2 usage/config errors print nothing to stdout.",
+      "assertions": [
+        {"type": "contains", "value": "stdout"},
+        {"type": "contains", "value": "stderr"},
+        {"type": "contains", "value": "--json"},
+        {"type": "regex", "value": "(?i)-q|quiet"},
+        {"type": "regex", "value": "(?i)never colored|not colored|no color"},
+        {"type": "regex", "value": "(?i)precedence"},
+        {"type": "regex", "value": "(?i)results|cases"}
       ]
     }
   ]

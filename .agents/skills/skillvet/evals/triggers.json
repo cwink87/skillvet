@@ -1,0 +1,24 @@
+{
+  "cases": [
+    {"id": "validate-frontmatter", "query": "Validate my agent skill's SKILL.md frontmatter.", "should_trigger": true, "split": "train"},
+    {"id": "lint-advisory-findings", "query": "Lint ./my-skill and show me the advisory findings.", "should_trigger": true, "split": "train"},
+    {"id": "audit-duplicate-triggers", "query": "Audit these two skills for duplicate trigger phrases.", "should_trigger": true, "split": "train"},
+    {"id": "review-rubric", "query": "Review this skill with an LLM rubric.", "should_trigger": true, "split": "train"},
+    {"id": "run-evals", "query": "Run the eval cases for my skill.", "should_trigger": true, "split": "train"},
+    {"id": "configure-llm-settings", "query": "Configure a shared skillvet LLM config file with custom headers and a thinking level.", "should_trigger": true, "split": "train"},
+    {"id": "test-trigger-precision", "query": "Test trigger precision for this skill's name and description.", "should_trigger": true, "split": "validation"},
+    {"id": "blind-compare-versions", "query": "Blind-compare the current and baseline skill versions using eval cases.", "should_trigger": true, "split": "validation"},
+    {"id": "paired-eval-regressions", "query": "Use skillvet eval --paired to measure regressions for my skill.", "should_trigger": true, "split": "validation"},
+    {"id": "validate-exit-code", "query": "What exit code does skillvet validate return when SKILL.md is unreadable?", "should_trigger": true, "split": "validation"},
+    {"id": "author-new-skill", "query": "Write a new agent skill for our deployment process from scratch.", "should_trigger": false, "split": "train"},
+    {"id": "review-go-pr", "query": "Review this Go pull request for bugs.", "should_trigger": false, "split": "train"},
+    {"id": "add-go-feature", "query": "Add a new feature to the skillvet Go codebase.", "should_trigger": false, "split": "train"},
+    {"id": "spec-implementation-plan", "query": "Turn this idea into a spec and implementation plan.", "should_trigger": false, "split": "train"},
+    {"id": "generic-llm-temperature", "query": "Explain how LLM temperature affects model output.", "should_trigger": false, "split": "train"},
+    {"id": "shell-api-key", "query": "Set up my shell profile to export an OpenAI API key for another tool.", "should_trigger": false, "split": "train"},
+    {"id": "validate-json-schema", "query": "Validate this JSON schema against its sample document.", "should_trigger": false, "split": "validation"},
+    {"id": "lint-javascript-eslint", "query": "Lint my JavaScript project with ESLint.", "should_trigger": false, "split": "validation"},
+    {"id": "compare-python-libraries", "query": "Compare two Python libraries for performance.", "should_trigger": false, "split": "validation"},
+    {"id": "run-unit-tests", "query": "Run my unit tests and fix the failing ones.", "should_trigger": false, "split": "validation"}
+  ]
+}
