@@ -1,0 +1,24 @@
+{
+  "cases": [
+    {"id": "glp1-safety-report", "query": "Research the safety of GLP-1 drugs and write an evidence-backed report.", "should_trigger": true, "split": "train"},
+    {"id": "carbon-capture-sources", "query": "Investigate current approaches to carbon capture and summarize reliable sources.", "should_trigger": true, "split": "train"},
+    {"id": "rag-literature-review", "query": "Produce a literature review on retrieval-augmented generation.", "should_trigger": true, "split": "train"},
+    {"id": "remote-work-comparison", "query": "Compare what peer-reviewed sources say about remote work productivity.", "should_trigger": true, "split": "train"},
+    {"id": "fact-check-claims", "query": "Fact-check these five claims and cite supporting passages.", "should_trigger": true, "split": "train"},
+    {"id": "battery-economics-memo", "query": "Write a sourced research memo on grid-scale battery economics.", "should_trigger": true, "split": "train"},
+    {"id": "market-question-report", "query": "Research this market question and give me a report with methods and limitations.", "should_trigger": true, "split": "validation"},
+    {"id": "ai-regulation-briefing", "query": "Create an evidence-grounded briefing on recent AI regulation for executives.", "should_trigger": true, "split": "validation"},
+    {"id": "debate-verify-sources", "query": "Find and verify sources for this debate and report both sides.", "should_trigger": true, "split": "validation"},
+    {"id": "systematic-review-summary", "query": "Write a systematic review protocol summary with PRISMA reporting.", "should_trigger": true, "split": "validation"},
+    {"id": "summarize-single-pdf", "query": "Summarize this single attached PDF in two sentences.", "should_trigger": false, "split": "train"},
+    {"id": "implement-scraper", "query": "Implement a Python script that scrapes news headlines.", "should_trigger": false, "split": "train"},
+    {"id": "fix-go-test", "query": "Fix this failing unit test in our Go service.", "should_trigger": false, "split": "train"},
+    {"id": "review-pull-request", "query": "Review this pull request for bugs.", "should_trigger": false, "split": "train"},
+    {"id": "create-agent-skill", "query": "Create an agent skill for our deployment workflow.", "should_trigger": false, "split": "train"},
+    {"id": "run-skillvet-review", "query": "Run skillvet review on my skill and report findings.", "should_trigger": false, "split": "train"},
+    {"id": "capital-of-france", "query": "What is the capital of France?", "should_trigger": false, "split": "validation"},
+    {"id": "rewrite-paragraph", "query": "Rewrite this paragraph to be more concise.", "should_trigger": false, "split": "validation"},
+    {"id": "explain-dns", "query": "Explain how DNS works in one paragraph.", "should_trigger": false, "split": "validation"},
+    {"id": "design-logo", "query": "Design a logo for our research lab.", "should_trigger": false, "split": "validation"}
+  ]
+}
