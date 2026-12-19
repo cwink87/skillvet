@@ -13,7 +13,7 @@
 | Q9 | Incompleteness | Positional input semantics? | Skill directories only, one or more; no recursion; no direct `SKILL.md` file paths. | Answered |
 | Q10 | Ambiguity | Exit codes? | `0` valid, `1` validation failure, `2` usage error, `3` I/O failure. | Answered |
 | Q11 | Ambiguity | Output contract and JSON shape? | Confirmed proposed contract: reports to stdout, usage errors to stderr, human lines `<path>: valid\|invalid`, JSON object `{valid, results:[{path, valid, errors, warnings}]}`, `-q` suppresses human stdout, color rules. | Answered |
-| Q12 | Ambiguity | Go module path? | `github.com/cwink/skillvet`. | Answered |
+| Q12 | Ambiguity | Go module path? | `github.com/cwink87/skillvet`. | Answered |
 | Q13 | Ambiguity | What makes `allowed-tools` a valid space-separated string? | At least one non-whitespace token; any whitespace separates tokens; leading/trailing/multiple whitespace allowed; empty/whitespace-only is an error (`allowed-tools-format`). | Answered |
 | Q14 | Ambiguity | How to extract references from code blocks? | Only fenced/indented code-block lines whose trimmed content is exactly one path-like token; ignore shell commands and Markdown link syntax inside code blocks. | Answered |
 | Q15 | Ambiguity | Nested reference chain and cycle semantics? | Traverse existing local Markdown files only; direct references are allowed; any reference from a referenced file warns `reference-chain-too-deep`; ancestor targets warn `reference-cycle` and stop; non-Markdown targets are not traversed. | Answered |

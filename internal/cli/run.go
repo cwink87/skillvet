@@ -13,13 +13,13 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/cwink/skillvet/internal/skill"
+	"github.com/cwink87/skillvet/internal/skill"
 )
 
 // Version is the CLI version reported by --version.
 const Version = "0.1.0"
 
-const docsURL = "https://github.com/cwink/skillvet"
+const docsURL = "https://github.com/cwink87/skillvet"
 
 // Options provides injectable process dependencies for Run.
 type Options struct {

@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/cwink/skillvet/internal/skill"
+	"github.com/cwink87/skillvet/internal/skill"
 )
 
 type evalRequest struct {

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cwink/skillvet/internal/skill"
+	"github.com/cwink87/skillvet/internal/skill"
 )
 
 func makeSkillWithBody(t *testing.T, body string) string {

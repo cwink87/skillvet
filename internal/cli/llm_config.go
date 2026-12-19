@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cwink/skillvet/internal/skill"
+	"github.com/cwink87/skillvet/internal/skill"
 )
 
 const llmDefaultTimeout = 60 * time.Second

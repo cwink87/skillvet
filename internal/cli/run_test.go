@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cwink/skillvet/internal/cli"
+	"github.com/cwink87/skillvet/internal/cli"
 )
 
 type runResult struct {
@@ -218,7 +218,7 @@ func TestR13_RootHelp_Content(t *testing.T) {
 			"help",
 			"--help",
 			"--version",
-			"https://github.com/cwink/skillvet",
+			"https://github.com/cwink87/skillvet",
 		} {
 			if !strings.Contains(res.stdout, want) {
 				t.Fatalf("args %v: root help missing %q:\n%s", args, want, res.stdout)
@@ -245,7 +245,7 @@ func TestR13_ValidateHelp_Content(t *testing.T) {
 			"--no-color",
 			"--help",
 			"Exit codes",
-			"https://github.com/cwink/skillvet",
+			"https://github.com/cwink87/skillvet",
 		} {
 			if !strings.Contains(res.stdout, want) {
 				t.Fatalf("args %v: validate help missing %q:\n%s", args, want, res.stdout)
@@ -1014,7 +1014,7 @@ func TestL8_Lint_Help(t *testing.T) {
 			"--no-color",
 			"--help",
 			"Exit codes",
-			"https://github.com/cwink/skillvet",
+			"https://github.com/cwink87/skillvet",
 		} {
 			if !strings.Contains(res.stdout, want) {
 				t.Fatalf("args %v: lint help missing %q:\n%s", args, want, res.stdout)
@@ -1333,7 +1333,7 @@ func TestC8_Audit_Help(t *testing.T) {
 			"--no-color",
 			"--help",
 			"Exit codes",
-			"https://github.com/cwink/skillvet",
+			"https://github.com/cwink87/skillvet",
 		} {
 			if !strings.Contains(res.stdout, want) {
 				t.Fatalf("args %v: audit help missing %q:\n%s", args, want, res.stdout)
@@ -1785,7 +1785,7 @@ func TestV8_Review_Help(t *testing.T) {
 			"--help",
 			"SKILLVET_LLM_BASE_URL",
 			"Exit codes",
-			"https://github.com/cwink/skillvet",
+			"https://github.com/cwink87/skillvet",
 		} {
 			if !strings.Contains(res.stdout, want) {
 				t.Fatalf("args %v: review help missing %q:\n%s", args, want, res.stdout)
@@ -2450,7 +2450,7 @@ func TestE8_Eval_Help(t *testing.T) {
 			"SKILLVET_LLM_BASE_URL",
 			"SKILLVET_LLM_JUDGE_MODEL",
 			"Exit codes",
-			"https://github.com/cwink/skillvet",
+			"https://github.com/cwink87/skillvet",
 		} {
 			if !strings.Contains(res.stdout, want) {
 				t.Fatalf("args %v: eval help missing %q:\n%s", args, want, res.stdout)
@@ -3165,7 +3165,7 @@ func TestT4_Trigger_CLI(t *testing.T) {
 			for _, want := range []string{
 				"Usage:", "skillvet trigger <path>", "Examples:", "--evals", "--base-url", "--model",
 				"--api-key-file", "--timeout", "--runs", "--pass-threshold", "--json", "--quiet",
-				"--no-color", "--help", "SKILLVET_LLM_BASE_URL", "Exit codes", "https://github.com/cwink/skillvet",
+				"--no-color", "--help", "SKILLVET_LLM_BASE_URL", "Exit codes", "https://github.com/cwink87/skillvet",
 			} {
 				if !strings.Contains(helpRes.stdout, want) {
 					t.Fatalf("args %v: trigger help missing %q:\n%s", args, want, helpRes.stdout)
@@ -3618,7 +3618,7 @@ func TestM5_Compare_CLI(t *testing.T) {
 			for _, want := range []string{
 				"Usage:", "skillvet compare <current> <baseline>", "Examples:", "--evals", "--base-url", "--model",
 				"--judge-model", "--api-key-file", "--timeout", "--json", "--quiet", "--no-color", "--help",
-				"SKILLVET_LLM_BASE_URL", "Exit codes", "https://github.com/cwink/skillvet",
+				"SKILLVET_LLM_BASE_URL", "Exit codes", "https://github.com/cwink87/skillvet",
 			} {
 				if !strings.Contains(helpRes.stdout, want) {
 					t.Fatalf("args %v: compare help missing %q:\n%s", args, want, helpRes.stdout)
@@ -4055,5 +4055,16 @@ func TestLC8_LLMConfig_HelpTopics(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestR16_GoModulePath_OfficialURL(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
+	if err != nil {
+		t.Fatalf("read go.mod: %v", err)
+	}
+	firstLine := strings.SplitN(string(data), "\n", 2)[0]
+	if firstLine != "module github.com/cwink87/skillvet" {
+		t.Fatalf("go.mod module path = %q, want official module path", firstLine)
 	}
 }

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cwink/skillvet/internal/skill"
+	"github.com/cwink87/skillvet/internal/skill"
 )
 
 const validSkillMD = "---\nname: my-skill\ndescription: A test skill\n---\n# My Skill\n"

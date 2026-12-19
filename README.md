@@ -15,6 +15,8 @@ repeat trials, paired with/without-skill comparison, assertion hygiene reporting
 optional opt-in verification scripts. `skillvet trigger` evaluates activation from
 name/description metadata, and `skillvet compare` blind-judges two skill versions.
 
+Repository: [github.com/cwink87/skillvet](https://github.com/cwink87/skillvet).
+
 ## Tooling (mise)
 
 Go and non-module binaries are pinned in `mise.toml`:

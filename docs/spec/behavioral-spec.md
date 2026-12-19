@@ -143,7 +143,7 @@
   - `skillvet validate --help`, `skillvet validate -h`, `skillvet help validate`.
 - R13.6 `-h`/`--help` appended to any command shows that command's help and ignores other flags/arguments, exiting `0`.
 - R13.7 Concise help includes: program description, usage line, one or two examples, flag summary, and an instruction to pass `--help` for more information.
-- R13.8 Full root help includes: description, usage, examples, command list (`validate`, `help`), flags (`-h/--help`, `--version`), and a support/docs URL (`https://github.com/cwink/skillvet`).
+- R13.8 Full root help includes: description, usage, examples, command list (`validate`, `help`), flags (`-h/--help`, `--version`), and a support/docs URL (`https://github.com/cwink87/skillvet`).
 - R13.9 Full `validate` help includes: description, usage (`skillvet validate <path>...`), examples, flags (`--json`, `-q/--quiet`, `--no-color`, `-h/--help`), exit-code summary, and the support/docs URL.
 - R13.10 `validate` accepts `--json`, `-q`/`--quiet`, `--no-color`, `-h`/`--help`; flags are order-independent relative to the subcommand and positional arguments. `--` terminates flag parsing.
 - R13.11 `skillvet validate` with no paths prints an error and concise usage to stderr, stdout is empty, exit `2`.
@@ -195,7 +195,7 @@
 ### R16 — Tooling and quality gates
 
 - R16.1 `mise.toml` pins the Go toolchain (`go = "1.27.4"`) and `golangci-lint = "2.16.0"` and defines tasks `test`, `lint`, `build`. The `build` task produces an executable at `./skillvet`.
-- R16.2 Go module path is `github.com/cwink/skillvet`. Code dependencies are Go modules in `go.mod`/`go.sum`, not mise-managed binaries.
+- R16.2 Go module path is `github.com/cwink87/skillvet`. Code dependencies are Go modules in `go.mod`/`go.sum`, not mise-managed binaries.
 - R16.3 `mise exec -- go test ./...`, `mise exec -- golangci-lint run`, `mise exec -- go vet ./...`, and `mise run build` (producing `./skillvet`) succeed.
 - R16.4 Tests are requirement-driven: test names reference requirement/acceptance IDs and assert observable behavior at the validator/CLI boundaries, not internal implementation details. Each acceptance test fails before its implementation and passes after.
 

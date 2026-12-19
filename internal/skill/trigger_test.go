@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cwink/skillvet/internal/skill"
+	"github.com/cwink87/skillvet/internal/skill"
 )
 
 func triggerOpts(baseURL string) skill.TriggerOptions {

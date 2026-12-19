@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/cwink/skillvet/internal/cli"
+	"github.com/cwink87/skillvet/internal/cli"
 )
 
 func main() {

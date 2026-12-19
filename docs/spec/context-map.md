@@ -33,7 +33,7 @@
 |------|--------------|----------------|----------|
 | `mise.toml` | `[tools]`, `[tasks]` | Pin Go 1.27.4 and golangci-lint 2.16.0; define test/lint/build tasks | `mise ls` shows installed versions; user constraint |
 | `.golangci.yml` | linter config | Keep lint deterministic and enable vet/gofmt checks | R16 |
-| `go.mod`, `go.sum` | module `github.com/cwink/skillvet` | Go module and code dependencies; add `github.com/yuin/goldmark` (CommonMark AST) and `golang.org/x/net/html` (HTML link/image attributes) | R16.2 |
+| `go.mod`, `go.sum` | module `github.com/cwink87/skillvet` | Go module and code dependencies; add `github.com/yuin/goldmark` (CommonMark AST) and `golang.org/x/net/html` (HTML link/image attributes) | R16.2 |
 | `internal/skill/types.go` | `Finding`, `Result`, code constants | Public validation result model | R11, R14, R15 |
 | `internal/skill/parse.go` | `parseSkillMD` | Frontmatter delimiter extraction, CRLF normalization, YAML mapping parse, body extraction | R2 |
 | `internal/skill/validate.go` | `Validate(path string) Result` | Path checks, field rules, allowed-tools token shape, body line/token warnings | R1–R10 |

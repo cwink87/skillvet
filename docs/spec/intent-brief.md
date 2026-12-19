@@ -21,7 +21,7 @@
 - Interactive prompts or a progress UI.
 
 **Known constraints:**
-- Go (module path `github.com/cwink/skillvet`).
+- Go (module path `github.com/cwink87/skillvet`).
 - mise-managed toolchain and binary tools.
 - CLI interface adheres to clig.dev.
 - TDD: tests validate requirements/acceptance criteria and are the intent.
@@ -54,7 +54,7 @@
 - Pi config import, provider-specific behavior, or thinking-level support.
 
 **Known constraints:**
-- Go module `github.com/cwink/skillvet`; existing five provider call sites share `postChatCompletion`.
+- Go module `github.com/cwink87/skillvet`; existing five provider call sites share `postChatCompletion`.
 - TDD with requirement-driven tests; no unrelated CLI behavior changes.
 
 **Open questions:** None; answered in `clarification-log.md` (Q47–Q50).

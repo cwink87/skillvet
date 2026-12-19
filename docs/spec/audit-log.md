@@ -29,7 +29,7 @@
 ### Block 1 (validator core)
 - `mise.toml` — pinned Go 1.27.4, golangci-lint 2.16.0; tasks `test`, `lint`, `build`.
 - `.golangci.yml` — standard linters + gofmt formatter.
-- `go.mod`, `go.sum` — module `github.com/cwink/skillvet`; deps `gopkg.in/yaml.v3`, `github.com/spf13/cobra`.
+- `go.mod`, `go.sum` — module `github.com/cwink87/skillvet`; deps `gopkg.in/yaml.v3`, `github.com/spf13/cobra`.
 - `internal/skill/types.go` — `Finding`, `Result`, add/finalize helpers.
 - `internal/skill/parse.go` — CRLF normalization, exact `---` delimiters, YAML mapping parse, recursive duplicate-key detection, body extraction.
 - `internal/skill/validate.go` — path/`SKILL.md` checks, field rules (name, description, license, compatibility, metadata, allowed-tools), unknown-field checks.
@@ -49,9 +49,9 @@ Commands run from repo root:
 
 ```text
 $ mise exec -- go test ./...
-?   	github.com/cwink/skillvet/cmd/skillvet	[no test files]
-ok  	github.com/cwink/skillvet/internal/cli	0.020s
-ok  	github.com/cwink/skillvet/internal/skill	0.030s
+?   	github.com/cwink87/skillvet/cmd/skillvet	[no test files]
+ok  	github.com/cwink87/skillvet/internal/cli	0.020s
+ok  	github.com/cwink87/skillvet/internal/skill	0.030s
 
 $ mise exec -- go vet ./...
 (no output, exit 0)
@@ -152,8 +152,8 @@ $ mise run test && mise run lint && mise run build
 
 ```text
 $ mise exec -- go test ./...
-ok  	github.com/cwink/skillvet/internal/cli	0.018s
-ok  	github.com/cwink/skillvet/internal/skill	0.039s
+ok  	github.com/cwink87/skillvet/internal/cli	0.018s
+ok  	github.com/cwink87/skillvet/internal/skill	0.039s
 
 $ mise exec -- go vet ./...
 (no output, exit 0)
@@ -212,8 +212,8 @@ all pass; build wrote ./skillvet
 
 ```text
 $ mise exec -- go test ./...
-ok  	github.com/cwink/skillvet/internal/cli	0.020s
-ok  	github.com/cwink/skillvet/internal/skill	0.078s
+ok  	github.com/cwink87/skillvet/internal/cli	0.020s
+ok  	github.com/cwink87/skillvet/internal/skill	0.078s
 
 $ mise exec -- go vet ./...
 (no output, exit 0)
@@ -274,8 +274,8 @@ all pass; build wrote ./skillvet
 
 ```text
 $ mise exec -- go test ./...
-ok  	github.com/cwink/skillvet/internal/cli	0.025s
-ok  	github.com/cwink/skillvet/internal/skill	0.087s
+ok  	github.com/cwink87/skillvet/internal/cli	0.025s
+ok  	github.com/cwink87/skillvet/internal/skill	0.087s
 
 $ mise exec -- go vet ./...
 (no output, exit 0)
@@ -336,8 +336,8 @@ all pass; build wrote ./skillvet
 
 ```text
 $ mise exec -- go test ./...
-ok  	github.com/cwink/skillvet/internal/cli	0.267s
-ok  	github.com/cwink/skillvet/internal/skill	0.338s
+ok  	github.com/cwink87/skillvet/internal/cli	0.267s
+ok  	github.com/cwink87/skillvet/internal/skill	0.338s
 
 $ mise exec -- go vet ./...
 (no output, exit 0)
@@ -399,8 +399,8 @@ all pass; build wrote ./skillvet
 
 ```text
 $ mise exec -- go test -count=1 ./...
-ok  	github.com/cwink/skillvet/internal/cli	0.492s
-ok  	github.com/cwink/skillvet/internal/skill	0.633s
+ok  	github.com/cwink87/skillvet/internal/cli	0.492s
+ok  	github.com/cwink87/skillvet/internal/skill	0.633s
 
 $ mise exec -- go vet ./...
 (no output, exit 0)
@@ -467,8 +467,8 @@ all pass; build wrote ./skillvet
 
 ```text
 $ mise exec -- go test ./...
-ok  	github.com/cwink/skillvet/internal/cli	0.491s
-ok  	github.com/cwink/skillvet/internal/skill	0.663s
+ok  	github.com/cwink87/skillvet/internal/cli	0.491s
+ok  	github.com/cwink87/skillvet/internal/skill	0.663s
 
 $ mise exec -- go vet ./...
 (no output, exit 0)
@@ -524,8 +524,8 @@ all pass; build wrote ./skillvet
 
 ```text
 $ mise exec -- go test ./...
-ok  	github.com/cwink/skillvet/internal/cli	0.531s
-ok  	github.com/cwink/skillvet/internal/skill	(cached)
+ok  	github.com/cwink87/skillvet/internal/cli	0.531s
+ok  	github.com/cwink87/skillvet/internal/skill	(cached)
 
 $ mise exec -- go vet ./...
 (no output, exit 0)
@@ -586,8 +586,8 @@ all pass; build wrote ./skillvet
 
 ```text
 $ mise exec -- go test ./...
-ok  	github.com/cwink/skillvet/internal/cli	0.610s
-ok  	github.com/cwink/skillvet/internal/skill	(cached)
+ok  	github.com/cwink87/skillvet/internal/cli	0.610s
+ok  	github.com/cwink87/skillvet/internal/skill	(cached)
 
 $ mise exec -- go vet ./...
 (no output, exit 0)
@@ -643,8 +643,8 @@ all pass; build wrote ./skillvet
 
 ```text
 $ mise exec -- go test -count=1 ./...
-ok  	github.com/cwink/skillvet/internal/cli	0.600s
-ok  	github.com/cwink/skillvet/internal/skill	0.904s
+ok  	github.com/cwink87/skillvet/internal/cli	0.600s
+ok  	github.com/cwink87/skillvet/internal/skill	0.904s
 
 $ mise exec -- go vet ./...
 (no output, exit 0)
@@ -705,8 +705,8 @@ all pass; build wrote ./skillvet
 
 ```text
 $ mise exec -- go test -count=1 ./...
-ok  	github.com/cwink/skillvet/internal/cli	0.781s
-ok  	github.com/cwink/skillvet/internal/skill	0.925s
+ok  	github.com/cwink87/skillvet/internal/cli	0.781s
+ok  	github.com/cwink87/skillvet/internal/skill	0.925s
 
 $ mise exec -- go vet ./...
 (no output, exit 0)
@@ -744,3 +744,14 @@ $ ./skillvet validate .agents/skills/skillvet && ./skillvet lint .agents/skills/
 - **Regressions:** 0 existing tests weakened; only approved provider HTTP error text expectations changed.
 - **Human calibration:** predicted all tests pass after implementation; actual 221/221 pass, 0 failures. Usage-skill eval initially 7/8 due an under-specified new prompt; corrected prompt and reran 8/8.
 - **Wall-clock / token cost:** not separately instrumented for this follow-up.
+
+## Repository identity update
+
+**Approval:** User confirmed the official repository URL `https://github.com/cwink87/skillvet`.
+
+- Updated `go.mod` module path and all self-imports to `github.com/cwink87/skillvet`.
+- Updated CLI support URL and help expectations to `https://github.com/cwink87/skillvet`.
+- Updated spec references to the module path and support URL; added the repository link to `README.md`.
+- Added `TestR16_GoModulePath_OfficialURL`; URL/module expectations failed before the rename and passed afterward.
+
+Verification: 222 top-level tests pass; `go vet`, `go build`, `golangci-lint`, `mise run test/lint/build`, and legacy-reference scan are clean.
