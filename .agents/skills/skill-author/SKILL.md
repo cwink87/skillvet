@@ -80,7 +80,7 @@ skillvet compare <current-skill> <baseline-skill>
 
 - Build at least 3 varied, realistic eval cases in evals/evals.json, including an edge or malformed case. Add assertions after seeing first outputs; prefer programmatic, observable checks (`contains`, `not_contains`, `regex`, `exact`) and `verify` argv only for mechanical checks approved by the user.
 - Run `skillvet eval --runs 3 --pass-threshold 1.0 --paired --json <skill-dir>`. Inspect per-run and paired fields (`without_skill`, `delta`, `gain`, `regression`), `assertion_hygiene`, `usage`, `duration_ms`, and actual output.
-- Remove always-pass assertions, investigate always-fail assertions, and focus on mixed assertions that pass with the skill but fail without it. Inspect execution transcripts for vague instructions, inapplicable steps, or unnecessary options.
+- Remove always-pass assertions using `scripts/prune_always_pass_assertions.py` with the eval report and manifest path; it defaults to dry-run, keeps mixed/always_fail/unverifiable assertions, and requires `--apply` to edit. Investigate always-fail assertions and focus on mixed assertions that pass with the skill but fail without it. Inspect execution transcripts for vague instructions, inapplicable steps, or unnecessary options.
 - Add every observed correction to `Gotchas`. If pass rates plateau, simplify or remove rules before adding more. For meaningful revisions, compare against the baseline with `skillvet compare` and, when the target model matters, rerun on that model. Treat the skill as a hypothesis for a specific task–model pair.
 
 **Exit criterion:** validation passes, trigger/eval targets are met or gaps are explained, regressions and assertion hygiene are reviewed, and any remaining issues are documented.
