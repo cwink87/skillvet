@@ -130,7 +130,7 @@ Case fields: required non-empty unique `id` and `prompt`; optional `expected_out
 
 Evaluation method:
 
-- Start with 2–3 diverse, realistic cases including an edge or malformed input; vary phrasing, detail, formality, paths, and data values. Add assertions after seeing first outputs so you know what good looks like.
+- Use at least 3 diverse, realistic cases including an edge or malformed input; vary phrasing, detail, formality, paths, and data values. Add assertions after seeing first outputs so you know what good looks like.
 - Prefer programmatically verifiable, observable, specific assertions over vague or brittle exact wording. Not every quality needs an assertion; use human review for style.
 - Run `skillvet eval --runs 3 --pass-threshold 1.0 --paired --json <skill-dir>`. Record `duration_ms` and `usage`; a skill that improves quality but multiplies cost is a different trade-off.
 - Inspect `assertion_hygiene`: remove always-pass assertions, investigate always-fail ones, and study mixed assertions that pass with the skill but fail without it. High variance across runs suggests flakiness or ambiguous instructions.

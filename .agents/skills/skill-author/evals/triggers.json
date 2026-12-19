@@ -10,6 +10,7 @@
     {"id": "improve-references-evals", "query": "Improve this skill directory's references and eval cases.", "should_trigger": true, "split": "validation"},
     {"id": "revise-overlapping-library", "query": "Audit and revise my skill library for overlapping descriptions.", "should_trigger": true, "split": "validation"},
     {"id": "draft-invoice-skill", "query": "We need a reusable skill for processing invoices; draft and test it.", "should_trigger": true, "split": "validation"},
+    {"id": "create-with-evals-triggers", "query": "Create a skill from this API guide and add its eval and trigger cases.", "should_trigger": true, "split": "validation"},
     {"id": "run-only-validate", "query": "Run skillvet validate on ./my-skill and report the findings.", "should_trigger": false, "split": "train"},
     {"id": "explain-trigger-scoring", "query": "Explain how skillvet trigger scoring works.", "should_trigger": false, "split": "train"},
     {"id": "write-csv-function", "query": "Write a Python function to parse CSV files.", "should_trigger": false, "split": "train"},
@@ -19,6 +20,7 @@
     {"id": "audit-agents-md", "query": "Audit our repo's AGENTS.md instructions.", "should_trigger": false, "split": "validation"},
     {"id": "compare-two-prompts", "query": "Compare two prompts with an LLM judge.", "should_trigger": false, "split": "validation"},
     {"id": "review-only-report", "query": "Vet this skill with skillvet review and report the findings without changing anything.", "should_trigger": false, "split": "validation"},
+    {"id": "configure-skillvet-llm", "query": "Configure skillvet LLM headers and thinking level for my provider.", "should_trigger": false, "split": "train"},
     {"id": "explain-progressive-disclosure", "query": "Explain progressive disclosure in Agent Skills.", "should_trigger": false, "split": "validation"}
   ]
 }

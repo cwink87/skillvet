@@ -1,6 +1,6 @@
 ---
 name: skill-author
-description: Use this skill when creating, updating, or refining an Agent Skill directory—turning real project expertise into a compact SKILL.md, references, assets, scripts, trigger cases, and eval cases, with skillvet checks as the authoring verification loop. Trigger for requests like "create a skill for this workflow", "turn this runbook into SKILL.md", "update or fix my skill", "improve this skill's description or trigger precision", "add evals or trigger cases", or "create and verify this skill". Use when work needs grounded authoring, progressive disclosure, trigger testing, paired evaluation, or validation loops. Do NOT trigger for standalone skillvet checks or reports that do not create or revise a skill—use the skillvet skill instead—or for general code/feature development, one-off prompt answers, or unrelated code review.
+description: Use this skill when creating, updating, or refining an Agent Skill directory—turning real project expertise into a compact SKILL.md, references, assets, scripts, trigger cases, and eval cases, with skillvet validation and evaluation as the authoring loop. Trigger for requests like "create a skill for this workflow", "turn this runbook into SKILL.md", "update or fix my skill", "improve this skill's description or trigger precision", "add evals or trigger cases", or "create and verify this skill". Use when work needs grounded authoring, progressive disclosure, trigger testing, paired evaluation, or validation loops. Do NOT trigger for standalone skillvet runs or reports that do not create or revise a skill—use the skillvet skill instead—or for general code/feature development, one-off prompt answers, or unrelated code review.
 ---
 
 # Author Agent Skills
@@ -35,7 +35,7 @@ Decide whether the user wants to **create** a new skill or **update/revise** an 
 - Keep SKILL.md under 500 lines and roughly under 5,000 tokens. Keep references one level deep from the skill root and relative.
 - Structure the body around the problem: grounding inputs, ordered procedure with defaults and exit criteria, verification, failure recovery and fallbacks, gotchas, and when to read each reference. State allowed values, formats, paths, and constraints explicitly.
 - Put long templates, schemas, and checklists in references/, reusable logic in audited scripts/ only when repeated work justifies it, and large data/templates in assets/.
-- When changing the description, keep the candidate under 1,024 characters and distinct from sibling skills. Read references/authoring-guide.md for templates and design rules.
+- When changing the description, keep the candidate under 1,024 characters and distinct from sibling skills. Read references/authoring-guide.md for design rules; its SKILL.md and manifest templates are the canonical examples.
 
 **Exit criterion:** files are internally consistent, every reference has explicit load guidance, and no generic filler or ungrounded claims were added.
 
