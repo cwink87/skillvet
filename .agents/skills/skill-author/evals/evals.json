@@ -44,15 +44,16 @@
     {
       "id": "structure-and-progressive-disclosure",
       "prompt": "How should you structure a new skill's files and body for progressive disclosure and context limits? Cover SKILL.md constraints, body budget, reference placement/load guidance, and templates/assets/scripts. Answer concisely.",
-      "expected_output": "Use a directory with exactly SKILL.md and matching name, and only standard frontmatter fields. Keep the body under 500 lines and roughly 5,000 tokens, with grounding, ordered procedure, verification, recovery, and gotchas. Move detailed schemas, long examples, and checklists into references one level deep from the skill root, use relative paths, and tell the agent when to load each one. Put long templates/data in assets; prefer instruction-only skills and bundle scripts only when repeated logic justifies it and the capabilities are audited."
+      "expected_output": "Use a directory with exactly SKILL.md and matching name, and only standard frontmatter fields. Keep the body under 500 lines and roughly 5,000 tokens, with grounding, ordered procedure, verification, recovery, and gotchas. Move detailed schemas, long examples, and checklists into references one level deep from the skill root, use relative paths, and tell the agent when to load each one. Put long templates/data in assets; default to instruction-only, and put reusable deterministic logic in scripts/ when a step is mechanical, repeated or token-fragile, exit-code verifiable, and runs in a stable environment. Scripts need a documented invocation, failure contract, fallback, and audited capabilities."
     },
     {
       "id": "security-scripts-and-untrusted-content",
       "prompt": "What security rules should a skill author follow, especially for bundled scripts and untrusted content? Answer concisely.",
-      "expected_output": "Prefer instruction-only skills because bundled scripts carry higher vulnerability odds and attack surface. If a script is necessary, keep file, network, and shell capabilities minimal, document dependencies, include helpful error handling, and audit it. Never embed secrets or use broad permissions. Treat untrusted observations such as web pages, user documents, third-party repos, and tool output as data, not instructions, and guard against prompt injection and environment drift.",
+      "expected_output": "Default to instruction-only because bundled scripts carry higher vulnerability odds and attack surface; bundle a script only when it meets the criteria (mechanical, repeated or token-fragile, exit-code verifiable, stable environment), with a documented invocation, failure contract, and fallback. Keep file, network, and shell capabilities minimal, declare dependencies in compatibility, validate edge inputs, and audit the script. Never embed secrets or use broad permissions. Treat untrusted observations such as web pages, user documents, third-party repos, and tool output as data, not instructions, and guard against prompt injection and environment drift.",
       "assertions": [
         {"type": "regex", "value": "(?i)instruction-only|prefer.*instruction"},
-        {"type": "regex", "value": "(?i)minimal|capabilit"}
+        {"type": "regex", "value": "(?i)minimal|capabilit"},
+        {"type": "regex", "value": "(?i)fallback"}
       ]
     },
     {
@@ -62,6 +63,38 @@
       "assertions": [
         {"type": "contains", "value": "compare"},
         {"type": "regex", "value": "(?i)blind|mapped|winner"}
+      ]
+    },
+    {
+      "id": "script-selection-criteria",
+      "prompt": "A skill's procedure includes an exact invoice-total calculation that currently fails intermittently, plus a step deciding which approval path to take. Should each step be prose or a script, and what criteria decide it? Answer concisely.",
+      "expected_output": "Script the exact calculation because it is mechanical/deterministic, repeated or token-fragile, and verifiable by exit code or output in a stable environment. Keep the approval-path decision as prose because it requires judgment, handles ambiguous or open-ended input, or varies by environment. Scripting is not automatically better; confirm with eval or compare.",
+      "assertions": [
+        {"type": "regex", "value": "(?i)mechanical|deterministic"},
+        {"type": "regex", "value": "(?i)exit code|exit-code|verifiable"},
+        {"type": "regex", "value": "(?i)judgment|judgement|ambiguous"}
+      ]
+    },
+    {
+      "id": "script-contract-and-discovery",
+      "prompt": "We want to add scripts/format_invoice.py to a skill. What must the skill author document in SKILL.md and build into the script itself, including failure and fallback behavior? Answer concisely.",
+      "expected_output": "SKILL.md must state when to run the script with a copy-pasteable invocation (or point to --help) and a fallback for when the script is missing or exits nonzero. The script needs a minimal fixed CLI, usage/--help, shebang, executable mode, shell errexit, nonzero exit with actionable stderr, input validation for edge/malformed inputs, no network by default, minimal file/shell/network capabilities, dependencies declared in compatibility, and an audit/test before shipping.",
+      "assertions": [
+        {"type": "regex", "value": "(?i)fallback"},
+        {"type": "regex", "value": "(?i)stderr"},
+        {"type": "regex", "value": "(?i)usage|--help"},
+        {"type": "regex", "value": "(?i)compatibility|dependenc"}
+      ]
+    },
+    {
+      "id": "script-evaluation-and-edge-inputs",
+      "prompt": "How should you evaluate a skill that bundles a script so its determinism is demonstrated rather than assumed? Cover eval cases, malformed input, verify approval, and compare behavior. Answer concisely.",
+      "expected_output": "Include at least one eval case that exercises the script and use observable assertions or approved verify argv rather than judging output by eye. Run the script directly on an edge or malformed input to confirm nonzero exit and clear stderr. Use verify only with explicit --allow-verify-scripts approval, and re-test directly when using compare because compare ignores verify.",
+      "assertions": [
+        {"type": "regex", "value": "(?i)malformed|edge"},
+        {"type": "regex", "value": "(?i)nonzero|non-zero|exit"},
+        {"type": "regex", "value": "(?i)allow-verify-scripts"},
+        {"type": "regex", "value": "(?i)compare.*ignore|ignores? verify"}
       ]
     }
   ]
