@@ -1,0 +1,24 @@
+{
+  "cases": [
+    {"id": "idea-to-working-code", "query": "Take this rough idea to working code with tests and review.", "should_trigger": true, "split": "train"},
+    {"id": "spec-and-implement", "query": "Turn this idea into a spec and implementation plan, then build it.", "should_trigger": true, "split": "train"},
+    {"id": "plan-and-build-feature", "query": "Plan and build this feature end-to-end with verification.", "should_trigger": true, "split": "train"},
+    {"id": "set-up-agent-harness", "query": "Set up the tests, checks, and agent workflow for this repository.", "should_trigger": true, "split": "train"},
+    {"id": "implement-with-review", "query": "Implement this change with tests, fresh review, and human checkpoints.", "should_trigger": true, "split": "train"},
+    {"id": "fix-bug-with-repro", "query": "Fix this bug by writing a failing reproduction test, implementing the fix, and verifying it.", "should_trigger": true, "split": "train"},
+    {"id": "reduce-feature-to-tasks", "query": "Turn this feature request into a contract and small verifiable coding tasks.", "should_trigger": true, "split": "validation"},
+    {"id": "prepare-greenfield-slice", "query": "Build a small production-quality slice from this idea with acceptance criteria.", "should_trigger": true, "split": "validation"},
+    {"id": "agent-workflow-improvement", "query": "Design an agent implementation workflow with executable checks and review gates.", "should_trigger": true, "split": "validation"},
+    {"id": "deliver-with-evidence", "query": "Implement this feature and show the exact commands and evidence for each acceptance criterion.", "should_trigger": true, "split": "validation"},
+    {"id": "fix-typo", "query": "Fix this typo in the README title.", "should_trigger": false, "split": "train"},
+    {"id": "explain-sql-join", "query": "Explain how a SQL left join works.", "should_trigger": false, "split": "train"},
+    {"id": "review-existing-pr", "query": "Review this existing pull request for bugs without changing code.", "should_trigger": false, "split": "train"},
+    {"id": "write-research-report", "query": "Research vector database trade-offs and write a sourced report.", "should_trigger": false, "split": "train"},
+    {"id": "create-agent-skill", "query": "Create an agent skill for our deployment workflow.", "should_trigger": false, "split": "train"},
+    {"id": "run-skillvet", "query": "Run skillvet validate on my skill and report findings.", "should_trigger": false, "split": "train"},
+    {"id": "one-line-rename", "query": "Rename the variable foo to bar in this file.", "should_trigger": false, "split": "validation"},
+    {"id": "code-explanation", "query": "Explain what this Python decorator does in one paragraph.", "should_trigger": false, "split": "validation"},
+    {"id": "configure-editor", "query": "Configure my editor to use a dark theme.", "should_trigger": false, "split": "validation"},
+    {"id": "prompt-rewrite", "query": "Rewrite this product tagline to sound more playful.", "should_trigger": false, "split": "validation"}
+  ]
+}
