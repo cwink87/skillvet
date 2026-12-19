@@ -2051,3 +2051,36 @@ func TestLC4_Eval_InvalidCustomizationAborts(t *testing.T) {
 	}
 	assertEvalNoCalls(t, server)
 }
+
+func TestE10_Eval_PairedCaseLevelInputError(t *testing.T) {
+	dir := evalValidSkill(t)
+	writeEvalManifest(t, dir, evalManifestJSON(map[string]any{
+		"id":          "paired-input-error",
+		"prompt":      "p",
+		"input_files": []string{"missing.txt"},
+		"assertions":  []map[string]any{{"type": "contains", "value": "ok"}},
+	}))
+	server := newEvalServer(t, func(call int, req evalRequest) (int, string) {
+		return http.StatusOK, chatEnvelope("ok")
+	})
+	opts := evalOpts(server.URL)
+	opts.Paired = true
+	opts.Runs = 2
+	res := skill.Eval(dir, opts)
+	if res.Error != "" || len(res.Cases) != 1 || server.Calls != 0 {
+		t.Fatalf("unexpected paired input-error result: %+v calls=%d", res, server.Calls)
+	}
+	c := res.Cases[0]
+	if c.Error == "" || c.Passed || c.PassRate != 0 || len(c.Runs) != 0 || len(c.Assertions) != 0 || c.Judge != nil {
+		t.Fatalf("unexpected paired input-error case: %+v", c)
+	}
+	if c.Paired == nil || c.Paired.WithoutSkill.Passed || len(c.Paired.WithoutSkill.Runs) != 0 || c.Paired.WithoutSkill.PassRate != 0 {
+		t.Fatalf("unexpected paired input-error without-skill side: %+v", c.Paired)
+	}
+	if len(res.AssertionHygiene) != 1 || res.AssertionHygiene[0].Errors != 0 || res.AssertionHygiene[0].Status != "unverifiable" {
+		t.Fatalf("unexpected paired input-error hygiene: %+v", res.AssertionHygiene)
+	}
+	if res.Summary.ErrorCases != 1 || res.Summary.Paired == nil || res.Summary.TotalRuns != 0 {
+		t.Fatalf("unexpected paired input-error summary: %+v", res.Summary)
+	}
+}

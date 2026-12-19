@@ -52,13 +52,13 @@ type llmCLISettings struct {
 }
 
 func resolveLLMCLI(opts *Options, flags llmCLIFlags) (llmCLISettings, error) {
-	if flags.TimeoutSet && flags.Timeout <= 0 {
-		return llmCLISettings{}, errors.New("--timeout must be greater than zero")
-	}
-	envTimeout := opts.Getenv("SKILLVET_LLM_TIMEOUT")
 	var envDuration time.Duration
 	envHasTimeout := false
-	if envTimeout != "" {
+	if flags.TimeoutSet {
+		if flags.Timeout <= 0 {
+			return llmCLISettings{}, errors.New("--timeout must be greater than zero")
+		}
+	} else if envTimeout := opts.Getenv("SKILLVET_LLM_TIMEOUT"); envTimeout != "" {
 		duration, err := time.ParseDuration(envTimeout)
 		if err != nil || duration <= 0 {
 			return llmCLISettings{}, errors.New("SKILLVET_LLM_TIMEOUT must be a positive duration")

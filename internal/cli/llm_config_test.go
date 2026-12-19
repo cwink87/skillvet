@@ -293,3 +293,16 @@ func TestLC10_ResolveLLMCLI_Precedence(t *testing.T) {
 		}
 	})
 }
+
+func TestLC10_ResolveLLMCLI_FlagTimeoutOverridesInvalidEnv(t *testing.T) {
+	opts := &Options{Getenv: llmConfigTestEnv(map[string]string{
+		"SKILLVET_LLM_TIMEOUT": "not-a-duration",
+	})}
+	settings, err := resolveLLMCLI(opts, llmCLIFlags{Timeout: 3 * time.Second, TimeoutSet: true})
+	if err != nil {
+		t.Fatalf("explicit flag timeout must override invalid env timeout: %v", err)
+	}
+	if settings.Timeout != 3*time.Second {
+		t.Fatalf("unexpected flag timeout: %v", settings.Timeout)
+	}
+}

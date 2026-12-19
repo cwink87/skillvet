@@ -797,6 +797,9 @@ func runReview(pathArg string, opts *Options, jsonOut, quiet, noColor, strict, n
 		data, err := os.ReadFile(apiKeyFile)
 		if err != nil {
 			_, _ = fmt.Fprintf(opts.Stderr, "error: cannot read API key file %s: %v\n", apiKeyFile, err)
+			if jsonOut {
+				writeReviewJSON(opts.Stdout, nil)
+			}
 			return &exitError{code: 3}
 		}
 		apiKey = strings.TrimSpace(string(data))

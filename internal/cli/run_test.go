@@ -4068,3 +4068,12 @@ func TestR16_GoModulePath_OfficialURL(t *testing.T) {
 		t.Fatalf("go.mod module path = %q, want official module path", firstLine)
 	}
 }
+
+func TestV8_Review_JSONKeyFileError(t *testing.T) {
+	skillDir := makeCleanLintSkill(t, "my-skill")
+	missingKey := filepath.Join(t.TempDir(), "missing-key")
+	res := run(t, []string{"review", "--json", "--base-url", "http://127.0.0.1:1", "--model", "m", "--api-key-file", missingKey, skillDir}, nil, false)
+	if res.code != 3 || res.stdout != "{\"results\":[]}\n" || !strings.Contains(res.stderr, "error:") {
+		t.Fatalf("unexpected review JSON key-file error: %+v", res)
+	}
+}

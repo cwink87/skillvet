@@ -755,3 +755,25 @@ $ ./skillvet validate .agents/skills/skillvet && ./skillvet lint .agents/skills/
 - Added `TestR16_GoModulePath_OfficialURL`; URL/module expectations failed before the rename and passed afterward.
 
 Verification: 222 top-level tests pass; `go vet`, `go build`, `golangci-lint`, `mise run test/lint/build`, and legacy-reference scan are clean.
+
+## Review follow-up — Phase 1 and Phase 2 verification
+
+Reviewed the research-guided Phase 1/2 commits (`a80d445`, `64ff87c`) and LLM-config Phase 1/2 commits (`4a97aae`, `a8d560b`) against the behavioral spec and existing tests.
+
+### Findings and fixes
+
+1. **Review JSON error contract:** `review --json` with an unreadable `--api-key-file` exited `3` with empty stdout instead of the documented `{"results":[]}`. Fixed `runReview` to write the empty review JSON document; added `TestV8_Review_JSONKeyFileError`.
+2. **Timeout precedence:** A valid `--timeout` flag still failed if lower-priority `SKILLVET_LLM_TIMEOUT` was invalid. Fixed `resolveLLMCLI` to ignore the environment timeout when the flag is explicitly supplied; added `TestLC10_ResolveLLMCLI_FlagTimeoutOverridesInvalidEnv`.
+3. **Spec drift:** Updated behavioral-spec references that still described the old review cache key or omitted `--llm-config`/`SKILLVET_LLM_CONFIG`/`SKILLVET_LLM_TIMEOUT` from command flag/env lists.
+4. **Coverage gap:** Added `TestE10_Eval_PairedCaseLevelInputError` for paired mode with a case-level input error.
+
+No functional defects were found in the Phase 1 lint heuristics, prompt v2 rubrics/cache invalidation, eval usage/duration metrics, Phase 2 repeat trials, paired evaluation, or assertion hygiene after review.
+
+### Verification
+
+- 225/225 top-level tests pass
+- `go vet ./...` clean
+- `golangci-lint run`: 0 issues
+- `go build ./...`, `mise run test`, `mise run lint`, and `mise run build` pass
+- `skillvet validate` / `lint` clean for the bundled skill
+- Coverage: `internal/skill` 90.5%, `internal/cli` 95.7% (before the final added paired-error test)

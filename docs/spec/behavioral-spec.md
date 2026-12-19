@@ -392,11 +392,11 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 ### V2 — Provider configuration and request
 
 - V2.1 Provider is an OpenAI-compatible HTTP chat completions endpoint.
-- V2.2 Base URL and model come from flags `--base-url` / `--model`, falling back to env vars `SKILLVET_LLM_BASE_URL` / `SKILLVET_LLM_MODEL`. Flags override env.
+- V2.2 Base URL and model come from flags `--base-url` / `--model`, falling back to env vars `SKILLVET_LLM_BASE_URL` / `SKILLVET_LLM_MODEL` and then config values; see LC8–LC12. Flags override env and config.
 - V2.3 API key comes from `--api-key-file` (trimmed file content) if provided, otherwise env `SKILLVET_LLM_API_KEY`. If neither is set, no `Authorization` header is sent. Secrets are never accepted as flags.
 - V2.4 Missing base URL or model is a configuration/usage error: stderr message with guidance, stdout empty, exit `2`. Unreadable `--api-key-file` is an input/I/O error: stderr message, exit `3`.
 - V2.5 Endpoint: trim trailing `/` from base URL; if it ends with `/chat/completions`, use as-is, otherwise append `/chat/completions`. `POST` JSON body: `{"model":"...","temperature":0,"messages":[{"role":"system","content":"..."},{"role":"user","content":"..."}]}`. `Authorization: Bearer <key>` when key is non-empty; `Content-Type: application/json`.
-- V2.6 `--timeout` duration defaults to `60s`; non-positive or invalid duration is a usage error (exit `2`). The HTTP request uses this timeout.
+- V2.6 Timeout resolution follows LC10 (`--timeout` > `SKILLVET_LLM_TIMEOUT` > config `timeout` > `60s`); non-positive or invalid explicit values are usage/config errors (exit `2`). The HTTP request uses this timeout.
 - V2.7 Provider failures (network error, timeout, non-2xx HTTP status, invalid JSON envelope, missing `choices[0].message.content`, invalid content JSON/schema) are reported to stderr and exit `3`.
 
 ### V3 — Review content bundle
@@ -438,7 +438,7 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 
 - V6.1 Caching is enabled by default unless `--no-cache` is passed.
 - V6.2 Cache directory: `$XDG_CACHE_HOME/skillvet/review` when `XDG_CACHE_HOME` is non-empty, else `$HOME/.cache/skillvet/review` when `HOME` is non-empty; if neither is set, caching is disabled.
-- V6.3 Cache key: SHA-256 hex of `promptVersion + "\n" + model + "\n" + normalizedBaseURL + "\n" + bundleJSON`. Prompt version `2` invalidates version-1 cache entries. Cache file `<cacheDir>/<key>.json` stores normalized `{"findings":[...]}` JSON with mode `0600`.
+- V6.3 Cache key follows LC12: SHA-256 hex of cache-key version, prompt version, model, normalized base URL, bundle JSON, canonical effective custom headers (case-insensitive names), and canonical effective request extensions; API keys and unused model overrides are excluded, and pre-customization keys are ignored. Cache file `<cacheDir>/<key>.json` stores normalized `{"findings":[...]}` JSON with mode `0600`.
 - V6.4 A cache hit skips the HTTP request and uses the validated cached findings. Missing/corrupt/invalid cache entries are treated as misses and overwritten on success. Cache read/write errors are best-effort and never fail review.
 - V6.5 `--no-cache` skips both cache read and write.
 
@@ -452,7 +452,7 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 
 ### V8 — Review CLI and output
 
-- V8.1 Command: `skillvet review <path>`; flags: `--strict`, `--base-url`, `--model`, `--api-key-file`, `--timeout`, `--no-cache` (review-local), `--json`, `-q/--quiet`, `--no-color`, `-h/--help`. Local flags and the path are order-independent after the `review` subcommand; persistent flags work before/after the subcommand.
+- V8.1 Command: `skillvet review <path>`; flags: `--strict`, `--base-url`, `--model`, `--api-key-file`, `--llm-config`, `--timeout`, `--no-cache` (review-local), `--json`, `-q/--quiet`, `--no-color`, `-h/--help`. Local flags and the path are order-independent after the `review` subcommand; persistent flags work before/after the subcommand.
 - V8.2 Human output:
   - no findings: `review: ok`;
   - one finding: `review: 1 finding`;
@@ -480,7 +480,7 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
   `results` and `findings` are always arrays (`[]` when empty). No human output or ANSI in JSON. With `-q`, JSON is still printed.
 - V8.4 `-q/--quiet` suppresses human-readable stdout output; exit codes and stderr errors remain.
 - V8.5 Color applies only to human review labels (`ok`, severity labels) under the same color-enable rules as R14.5; JSON/help/version are never colored.
-- V8.6 Help/version never call the provider. `skillvet help review`, `skillvet review --help`, and `-h` show review help including usage, examples, flags (`--strict`, `--base-url`, `--model`, `--api-key-file`, `--timeout`, `--no-cache`, `--json`, `-q/--quiet`, `--no-color`, `-h/--help`), env vars, exit codes, and support URL.
+- V8.6 Help/version never call the provider. `skillvet help review`, `skillvet review --help`, and `-h` show review help including usage, examples, flags (`--strict`, `--base-url`, `--model`, `--api-key-file`, `--llm-config`, `--timeout`, `--no-cache`, `--json`, `-q/--quiet`, `--no-color`, `-h/--help`), env vars (including `SKILLVET_LLM_CONFIG`/`SKILLVET_LLM_TIMEOUT`), exit codes, and support URL.
 - V8.7 Root help/concise help list the `review` command. Missing/extra review paths print an error and concise review usage to stderr, stdout empty, exit `2`. Unknown commands/flags follow R13 behavior.
 
 ### E1 — Inputs and prerequisites
@@ -520,7 +520,7 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
   - `--judge-model` (env `SKILLVET_LLM_JUDGE_MODEL`) overrides the model used for judging; if neither is set, the execution model is used.
   - `--evals <file>` overrides the manifest path.
   - There is no `--strict` and no caching flag.
-- E4.2 Flags override env vars; API key file content (trimmed) overrides `SKILLVET_LLM_API_KEY`; if no key is configured, no `Authorization` header is sent. Missing base URL or model is a configuration error (stderr, stdout empty, exit `2`). Unreadable `--api-key-file` is an input error (stderr, exit `3`; with `--json`, `{"results":[]}`). Invalid or non-positive `--timeout` is a usage error (exit `2`).
+- E4.2 Flag/env/config precedence follows LC10; API key file content (trimmed) overrides `SKILLVET_LLM_API_KEY`; if no key is configured, no `Authorization` header is sent. Missing base URL or model is a configuration error (stderr, stdout empty, exit `2`). Unreadable `--api-key-file` is an input error (stderr, exit `3`; with `--json`, `{"results":[]}`). Invalid or non-positive `--timeout` is a usage error (exit `2`).
 - E4.3 Each execution request is `POST` to the normalized `/chat/completions` endpoint with JSON `{"model":"<execution model>","temperature":0,"messages":[{"role":"system","content":"..."},{"role":"user","content":"..."}]}`, `Content-Type: application/json`, and optional `Authorization: Bearer <key>`.
 - E4.4 Execution provider failures (network error, timeout, non-2xx status, invalid JSON envelope, missing/empty `choices[0].message.content`) are case errors; remaining cases continue.
 - E4.5 When a case has `expected_output` and execution succeeded, run the LLM judge using the judge model (E4.1) and the same endpoint/key/timeout. Judge system prompt instructs the model to compare the actual output to the expected output for the prompt and return only strict JSON `{"passed": true|false, "reason": "...", "evidence": "..."}` with no markdown fences. Judge user message is compact JSON `{"prompt":"...","expected_output":"...","actual_output":"..."}`.
@@ -603,7 +603,7 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
   - `<reason>` joins failed assertion descriptions `assertion <type> failed: <value>` and, when the judge failed, `judge failed: <reason>` with `; `.
 - E8.2 `-q/--quiet` suppresses human-readable stdout; exit codes and stderr errors remain.
 - E8.3 Color applies only to human labels (`ok`, `pass` green; `fail`, `error` red) under the same color-enable rules as R14.5; JSON/help/version are never colored.
-- E8.4 Help/version never call the provider. `skillvet help eval`, `skillvet eval --help`, and `-h` show eval help including usage, examples, flags (`--evals`, `--base-url`, `--model`, `--judge-model`, `--api-key-file`, `--timeout`, `--runs`, `--pass-threshold`, `--paired`, `--json`, `-q/--quiet`, `--no-color`, `-h/--help`), env vars, exit codes, and support URL.
+- E8.4 Help/version never call the provider. `skillvet help eval`, `skillvet eval --help`, and `-h` show eval help including usage, examples, flags (`--evals`, `--base-url`, `--model`, `--judge-model`, `--api-key-file`, `--llm-config`, `--timeout`, `--runs`, `--pass-threshold`, `--paired`, `--json`, `-q/--quiet`, `--no-color`, `-h/--help`), env vars (including `SKILLVET_LLM_CONFIG`/`SKILLVET_LLM_TIMEOUT`), exit codes, and support URL.
 - E8.5 Root help/concise help list the `eval` command. Missing/extra eval paths print an error and concise eval usage to stderr, stdout empty, exit `2`. Unknown commands/flags follow R13 behavior. Eval-local flags and the path are order-independent after the `eval` subcommand; persistent flags work before/after the subcommand; `--` terminates flag parsing.
 - E8.6 `validate`, `lint`, `audit`, and `review` output and exit contracts remain unchanged.
 - E8.7 Default single-run human output (E8.1) is unchanged. Extended human output (`--runs > 1` or `--paired`):
@@ -666,7 +666,7 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 
 ### T2 — Provider request and response
 
-- T2.1 Provider configuration matches eval: `--base-url`, `--model`, `--api-key-file`, `--timeout` and env fallbacks (`SKILLVET_LLM_BASE_URL`, `SKILLVET_LLM_MODEL`, `SKILLVET_LLM_API_KEY`). There is no `--judge-model`, no `--paired`, no cache, and no network unless configured. Flags override env; secrets are never flags.
+- T2.1 Provider configuration matches eval (LC8–LC10): `--base-url`, `--model`, `--api-key-file`, `--llm-config`, `--timeout` and env/config fallbacks (`SKILLVET_LLM_BASE_URL`, `SKILLVET_LLM_MODEL`, `SKILLVET_LLM_API_KEY`, `SKILLVET_LLM_CONFIG`, `SKILLVET_LLM_TIMEOUT`). There is no `--judge-model`, no `--paired`, no cache, and no network unless configured. Flags override env and config; secrets are never flags/config.
 - T2.2 `--runs N` (default `1`, integer `>= 1`) and `--pass-threshold T` (default `0.5`, `0 < T <= 1`) apply to trigger evaluation. Invalid values are usage errors (stderr, stdout empty, exit `2`).
 - T2.3 Each case runs `N` times sequentially. Each run sends a `POST` to the normalized `/chat/completions` endpoint with `temperature: 0`, optional bearer auth, and two messages:
   - system: instruct the model to decide whether the provided skill should be used for the query using only the name and description, and return only strict JSON `{"trigger":true|false,"reason":"..."}` with no markdown fences;
@@ -736,7 +736,7 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
   - all pass: `trigger: ok`; otherwise `trigger: <passed>/<total> cases passed`;
   - per case in manifest order: `  pass <id> (<triggered>/<runs> triggered, <positive|negative>[, <split>])`, `  fail <id> (<triggered>/<runs> triggered, <positive|negative>[, <split>])`, or `  error <id>: <error>`;
   - `-q`/`--quiet` suppresses human stdout; color applies only to labels (`ok`/`pass` green; `fail`/`error` red); JSON/help/version never colored.
-- T4.3 Help/version never call the provider. `trigger --help`, `trigger -h`, and `help trigger` include usage, examples, flags (`--evals`, `--base-url`, `--model`, `--api-key-file`, `--timeout`, `--runs`, `--pass-threshold`, `--json`, `-q/--quiet`, `--no-color`, `-h/--help`), env vars, exit codes, and support URL. Root/concise help list `trigger`; local flags and path are order-independent after `trigger`; `--` terminates flag parsing.
+- T4.3 Help/version never call the provider. `trigger --help`, `trigger -h`, and `help trigger` include usage, examples, flags (`--evals`, `--base-url`, `--model`, `--api-key-file`, `--llm-config`, `--timeout`, `--runs`, `--pass-threshold`, `--json`, `-q/--quiet`, `--no-color`, `-h/--help`), env vars (including `SKILLVET_LLM_CONFIG`/`SKILLVET_LLM_TIMEOUT`), exit codes, and support URL. Root/concise help list `trigger`; local flags and path are order-independent after `trigger`; `--` terminates flag parsing.
 
 ## Optional verification scripts (eval extension)
 
@@ -777,7 +777,7 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 
 ### M2 — Provider configuration and flags
 
-- M2.1 Provider flags/env match eval including `--judge-model` (env `SKILLVET_LLM_JUDGE_MODEL`, default execution model), `--base-url`, `--model`, `--api-key-file`, `--timeout`, `--evals`, plus persistent `--json`, `-q/--quiet`, `--no-color`, `-h/--help`. Missing base URL/model exit `2`; unreadable API key file exit `3`; invalid timeout exit `2`.
+- M2.1 Provider flags/env/config match eval (LC8–LC10) including `--judge-model` (env `SKILLVET_LLM_JUDGE_MODEL`, config `judgeModel`, default execution model), `--base-url`, `--model`, `--api-key-file`, `--llm-config`, `--timeout`, `--evals`, plus persistent `--json`, `-q/--quiet`, `--no-color`, `-h/--help`. Missing base URL/model exit `2`; unreadable API key file/config exit `3`; invalid timeout/config exit `2`.
 - M2.2 Help/version never call the provider. Compare help includes flags/env vars/exit codes/support URL; root/concise help list `compare`; local flags and both paths are order-independent after `compare`; `--` terminates flag parsing.
 
 ### M3 — Execution and deterministic assertions
