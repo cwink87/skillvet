@@ -1,0 +1,24 @@
+{
+  "cases": [
+    {"id": "create-from-runbook", "query": "Create a new agent skill from our deployment runbook.", "should_trigger": true, "split": "train"},
+    {"id": "turn-checklist-into-skill", "query": "Turn this repo's release checklist into a SKILL.md.", "should_trigger": true, "split": "train"},
+    {"id": "update-triggering", "query": "Update my existing skill so it triggers more reliably.", "should_trigger": true, "split": "train"},
+    {"id": "fix-validation-findings", "query": "My skill fails validation; fix the SKILL.md and vet it with skillvet.", "should_trigger": true, "split": "train"},
+    {"id": "add-trigger-cases", "query": "Add trigger test cases and improve this skill's description.", "should_trigger": true, "split": "train"},
+    {"id": "refine-instructions", "query": "Refine this skill's instructions with grounding and verification steps.", "should_trigger": true, "split": "train"},
+    {"id": "write-internal-api-skill", "query": "Write a skill that teaches an agent our internal API workflow.", "should_trigger": true, "split": "validation"},
+    {"id": "improve-references-evals", "query": "Improve this skill directory's references and eval cases.", "should_trigger": true, "split": "validation"},
+    {"id": "revise-overlapping-library", "query": "Audit and revise my skill library for overlapping descriptions.", "should_trigger": true, "split": "validation"},
+    {"id": "draft-invoice-skill", "query": "We need a reusable skill for processing invoices; draft and test it.", "should_trigger": true, "split": "validation"},
+    {"id": "run-only-validate", "query": "Run skillvet validate on ./my-skill and report the findings.", "should_trigger": false, "split": "train"},
+    {"id": "explain-trigger-scoring", "query": "Explain how skillvet trigger scoring works.", "should_trigger": false, "split": "train"},
+    {"id": "write-csv-function", "query": "Write a Python function to parse CSV files.", "should_trigger": false, "split": "train"},
+    {"id": "review-go-pr", "query": "Review this Go pull request for bugs.", "should_trigger": false, "split": "train"},
+    {"id": "optimize-support-prompt", "query": "Optimize this system prompt for a customer support bot.", "should_trigger": false, "split": "train"},
+    {"id": "lint-readme-markdown", "query": "Lint my Markdown README files.", "should_trigger": false, "split": "train"},
+    {"id": "audit-agents-md", "query": "Audit our repo's AGENTS.md instructions.", "should_trigger": false, "split": "validation"},
+    {"id": "compare-two-prompts", "query": "Compare two prompts with an LLM judge.", "should_trigger": false, "split": "validation"},
+    {"id": "run-only-lint", "query": "Run skillvet lint on this skill and show advisory findings.", "should_trigger": false, "split": "validation"},
+    {"id": "explain-progressive-disclosure", "query": "Explain progressive disclosure in Agent Skills.", "should_trigger": false, "split": "validation"}
+  ]
+}

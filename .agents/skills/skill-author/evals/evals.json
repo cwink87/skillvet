@@ -1,0 +1,66 @@
+{
+  "cases": [
+    {
+      "id": "grounding-before-authoring",
+      "prompt": "Using the skill instructions, what must you do before writing a new skill if real domain context is missing, and what should you avoid instead? Answer concisely.",
+      "expected_output": "Ground the skill in real source material such as a completed task, repository artifact, runbook, schema, or failure case. If no real material exists, inspect the repository or ask for a concrete example task, runbook, schema, or source location. Do not fill gaps with generic advice, invented APIs, or vague instructions.",
+      "assertions": [
+        {"type": "regex", "value": "(?i)real|repository|runbook|artifact|failure"},
+        {"type": "regex", "value": "(?i)ask|inspect"},
+        {"type": "regex", "value": "(?i)generic|invent|fabricat"}
+      ]
+    },
+    {
+      "id": "vetting-command-loop",
+      "prompt": "Which skillvet commands should you run first to vet an authored skill, and how should you handle validate errors versus lint/audit warnings? Answer concisely.",
+      "expected_output": "Run skillvet validate first and fix every error, rerunning until it exits 0. Then run skillvet lint and skillvet audit with explicit skill directories and any sibling directories. Warnings and advisory findings do not make a skill invalid; use --strict only when a gate is requested.",
+      "assertions": [
+        {"type": "contains", "value": "skillvet validate"},
+        {"type": "contains", "value": "skillvet lint"},
+        {"type": "contains", "value": "skillvet audit"},
+        {"type": "regex", "value": "(?i)error"},
+        {"type": "regex", "value": "(?i)advisory|warning"},
+        {"type": "regex", "value": "(?i)exits? 0|exit 0|valid"}
+      ]
+    },
+    {
+      "id": "description-and-trigger-optimization",
+      "prompt": "How should you write and optimize a skill description with skillvet trigger? Cover phrasing, near-miss negatives, train/validation usage, and scope overlap. Answer concisely.",
+      "expected_output": "Write the description imperatively around user intent, cover applicable contexts, and name explicit near-miss exclusions without reusing the same phrase in activation and exclusion contexts. Keep it under 1024 characters. Use about 20 labeled trigger cases with 8-10 positives and 8-10 near-miss negatives, a fixed roughly 60/40 train/validation split, and skillvet trigger --runs 3 --pass-threshold 0.5. Use train failures to guide general description changes, select by validation, avoid exact failed-query keywords, and recheck length. Persistent train-validation gaps or genuine scope overlap require restructuring/splitting rather than rewording.",
+      "assertions": [
+        {"type": "regex", "value": "(?i)imperative"},
+        {"type": "regex", "value": "(?i)near[- ]miss"},
+        {"type": "regex", "value": "(?i)train"},
+        {"type": "regex", "value": "(?i)validation"},
+        {"type": "regex", "value": "(?i)overlap"},
+        {"type": "regex", "value": "1,?024"}
+      ]
+    },
+    {
+      "id": "eval-design-and-hygiene",
+      "prompt": "How should you design and evaluate skillvet eval cases? Cover case variety, assertions, paired/runs evaluation, assertion hygiene, regressions, and what to do with observed corrections. Answer concisely.",
+      "expected_output": "Use at least three varied realistic eval cases including an edge or malformed case, with programmatically verifiable assertions added after first outputs. Run eval with --runs 3 --pass-threshold 1.0 --paired and inspect per-run/paired results (without_skill, delta, gain, regression), assertion_hygiene, usage, duration_ms, and outputs. Remove always-pass assertions, investigate always-fail assertions, and study mixed assertions; read transcripts, decompose gains and regressions, and add observed corrections to Gotchas. If scores plateau, simplify rather than adding rules.",
+      "assertions": [
+        {"type": "contains", "value": "--paired"},
+        {"type": "contains", "value": "--runs"},
+        {"type": "regex", "value": "(?i)always[- ]pass"},
+        {"type": "regex", "value": "(?i)always[- ]fail"},
+        {"type": "regex", "value": "(?i)mixed"},
+        {"type": "regex", "value": "(?i)regress"},
+        {"type": "regex", "value": "(?i)gotcha"}
+      ]
+    },
+    {
+      "id": "update-and-exit-recovery",
+      "prompt": "When updating an existing skill, how should you edit it, how do you recover from failing post-edit or behavioral checks, and when should you avoid editing? Answer concisely.",
+      "expected_output": "Diagnose from concrete evidence, make the smallest coherent targeted edit to the description, procedure, grounding, verification, recovery, or gotchas, and preserve unaffected curated wording instead of rewriting the body wholesale. Add observed corrections to Gotchas, re-run skillvet validate after edits, re-run affected trigger or paired eval/compare checks, inspect exit codes and JSON fields, and report remaining issues. Do not edit when the user asked only for a vet report.",
+      "assertions": [
+        {"type": "regex", "value": "(?i)diagnos|evidence"},
+        {"type": "regex", "value": "(?i)targeted|smallest|minimal"},
+        {"type": "regex", "value": "(?i)preserv|curated"},
+        {"type": "regex", "value": "(?i)re-?run"},
+        {"type": "regex", "value": "(?i)report|remaining"}
+      ]
+    }
+  ]
+}
