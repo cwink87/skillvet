@@ -35,12 +35,14 @@ func (e *llmConfigIOError) Error() string {
 }
 
 type llmCLIFlags struct {
-	ConfigPath string
-	BaseURL    string
-	Model      string
-	JudgeModel string
-	Timeout    time.Duration
-	TimeoutSet bool
+	ConfigPath       string
+	BaseURL          string
+	Model            string
+	JudgeModel       string
+	Timeout          time.Duration
+	TimeoutSet       bool
+	ThinkingLevel    string
+	ThinkingLevelSet bool
 }
 
 type llmCLISettings struct {
@@ -52,6 +54,21 @@ type llmCLISettings struct {
 }
 
 func resolveLLMCLI(opts *Options, flags llmCLIFlags) (llmCLISettings, error) {
+	thinkingLevel := ""
+	thinkingLevelExplicit := false
+	if flags.ThinkingLevelSet {
+		if !skill.IsValidThinkingLevel(flags.ThinkingLevel) {
+			return llmCLISettings{}, fmt.Errorf("--thinking-level must be one of %s", strings.Join(skill.SupportedThinkingLevels(), ", "))
+		}
+		thinkingLevel = flags.ThinkingLevel
+		thinkingLevelExplicit = true
+	} else if envThinking := opts.Getenv("SKILLVET_LLM_THINKING_LEVEL"); envThinking != "" {
+		if !skill.IsValidThinkingLevel(envThinking) {
+			return llmCLISettings{}, fmt.Errorf("SKILLVET_LLM_THINKING_LEVEL must be one of %s", strings.Join(skill.SupportedThinkingLevels(), ", "))
+		}
+		thinkingLevel = envThinking
+		thinkingLevelExplicit = true
+	}
 	var envDuration time.Duration
 	envHasTimeout := false
 	if flags.TimeoutSet {
@@ -79,6 +96,9 @@ func resolveLLMCLI(opts *Options, flags llmCLIFlags) (llmCLISettings, error) {
 		cfg = loaded
 	}
 	settings := llmCLISettings{Customization: cfg.Customization}
+	if thinkingLevelExplicit {
+		settings.Customization.ThinkingLevel = thinkingLevel
+	}
 	settings.BaseURL = firstNonEmpty(flags.BaseURL, opts.Getenv("SKILLVET_LLM_BASE_URL"), cfg.BaseURL)
 	settings.Model = firstNonEmpty(flags.Model, opts.Getenv("SKILLVET_LLM_MODEL"), cfg.Model)
 	settings.JudgeModel = firstNonEmpty(flags.JudgeModel, opts.Getenv("SKILLVET_LLM_JUDGE_MODEL"), cfg.JudgeModel)
@@ -183,6 +203,21 @@ func parseLLMConfig(data []byte, getenv func(string) string) (llmConfig, error) 
 				return llmConfig{}, err
 			}
 			cfg.Customization.Request = request
+		case "thinkingLevel":
+			value, err := configNonEmptyString(key, raw)
+			if err != nil {
+				return llmConfig{}, err
+			}
+			if !skill.IsValidThinkingLevel(value) {
+				return llmConfig{}, fmt.Errorf("invalid LLM config: field \"thinkingLevel\" must be one of %s", strings.Join(skill.SupportedThinkingLevels(), ", "))
+			}
+			cfg.Customization.ThinkingLevel = value
+		case "thinkingLevels":
+			levels, err := parseConfigThinkingLevels(raw, `"thinkingLevels"`)
+			if err != nil {
+				return llmConfig{}, err
+			}
+			cfg.Customization.ThinkingLevels = levels
 		case "models":
 			models, err := parseConfigModels(raw, getenv)
 			if err != nil {
@@ -344,6 +379,12 @@ func parseConfigModels(raw any, getenv func(string) string) (map[string]skill.LL
 					return nil, err
 				}
 				model.Request = request
+			case "thinkingLevels":
+				levels, err := parseConfigThinkingLevels(entry[key], location+" thinkingLevels")
+				if err != nil {
+					return nil, err
+				}
+				model.ThinkingLevels = levels
 			default:
 				return nil, configUnknownField(location, key)
 			}
@@ -351,6 +392,25 @@ func parseConfigModels(raw any, getenv func(string) string) (map[string]skill.LL
 		models[modelName] = model
 	}
 	return models, nil
+}
+
+func parseConfigThinkingLevels(raw any, location string) (map[string]map[string]any, error) {
+	obj, ok := raw.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("invalid LLM config: field %s must be an object", location)
+	}
+	levels := make(map[string]map[string]any, len(obj))
+	for _, level := range sortedMapKeys(obj) {
+		if !skill.IsValidThinkingLevel(level) {
+			return nil, fmt.Errorf("invalid LLM config: field %s contains unsupported thinking level %q", location, level)
+		}
+		request, err := parseConfigRequest(obj[level], location+" "+fmt.Sprintf("%q", level))
+		if err != nil {
+			return nil, err
+		}
+		levels[level] = request
+	}
+	return levels, nil
 }
 
 func sortedMapKeys[V any](m map[string]V) []string {

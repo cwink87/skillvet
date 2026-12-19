@@ -29,7 +29,8 @@ Goal: allow provider-neutral connection, header, and request-body customization 
   - Translate only supported fields: `baseUrl`, provider/model `headers`, `compat.openRouterRouting` → top-level `provider`, and `samplingParams`/applicable `modelOverrides` → merged request fields.
   - Ignore Pi metadata with no request effect (`cost`, `contextWindow`, `maxTokens`, `input`, `promptCache`, catalog caches).
   - Skip literal API keys and `!command` values by default; preserve environment references; report imported and skipped fields.
-- [ ] **Phase 4 — optional runtime and thinking support**
-  - Evaluate a runtime `--from-pi`/`--pi-models` option only if config synchronization proves inconvenient.
-  - Add explicit thinking-level support (`--thinking-level`) before honoring `samplingParamsByThinkingLevel`; do not apply Pi thinking defaults implicitly.
-  - Add tests for request merging, precedence, reserved-key rejection, model matching, cache invalidation, Pi translation, and secret redaction.
+- [x] **Phase 4 — thinking level support (Pi runtime skipped)**
+  - Add explicit `--thinking-level` / `SKILLVET_LLM_THINKING_LEVEL` / config `thinkingLevel` support with native global/per-model `thinkingLevels` request overlays for `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`; no implicit thinking default.
+  - Merge overlays after base global/model request extensions (base global → base model → global level → model level), apply to execution/judge calls, and include effective requests in review cache keys.
+  - Pi-specific runtime options (`--from-pi`/`--pi-models`), Pi imports, and Pi thinking defaults are intentionally skipped.
+  - Add tests for validation, merge/precedence, reserved fields, model matching, CLI/config behavior, cache invalidation, and secret redaction.

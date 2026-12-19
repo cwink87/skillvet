@@ -306,3 +306,154 @@ func TestLC10_ResolveLLMCLI_FlagTimeoutOverridesInvalidEnv(t *testing.T) {
 		t.Fatalf("unexpected flag timeout: %v", settings.Timeout)
 	}
 }
+
+func TestTL2_LLMConfigThinkingParsing(t *testing.T) {
+	t.Run("valid global and model thinking config", func(t *testing.T) {
+		data := []byte(`{
+			"thinkingLevel":"high",
+			"thinkingLevels":{
+				"high":{"provider":{"zdr":true},"max_tokens":123},
+				"low":{"provider":{"sort":"price"}}
+			},
+			"models":{
+				"exec":{"thinkingLevels":{"high":{"provider":{"sort":"quality"}}}}
+			}
+		}`)
+		cfg, err := parseLLMConfig(data, llmConfigTestEnv(nil))
+		if err != nil {
+			t.Fatalf("parseLLMConfig: %v", err)
+		}
+		if cfg.Customization.ThinkingLevel != "high" {
+			t.Fatalf("unexpected thinkingLevel: %q", cfg.Customization.ThinkingLevel)
+		}
+		high := cfg.Customization.ThinkingLevels["high"]
+		if high == nil || high["provider"].(map[string]any)["zdr"] != true || high["max_tokens"] != json.Number("123") {
+			t.Fatalf("unexpected global high overlay: %#v", high)
+		}
+		if cfg.Customization.ThinkingLevels["low"]["provider"].(map[string]any)["sort"] != "price" {
+			t.Fatalf("unexpected global low overlay: %#v", cfg.Customization.ThinkingLevels)
+		}
+		modelHigh := cfg.Customization.Models["exec"].ThinkingLevels["high"]
+		if modelHigh == nil || modelHigh["provider"].(map[string]any)["sort"] != "quality" {
+			t.Fatalf("unexpected model high overlay: %#v", cfg.Customization.Models)
+		}
+	})
+
+	invalid := []struct {
+		name    string
+		data    string
+		want    string
+		notWant string
+	}{
+		{"uppercase thinkingLevel", `{"thinkingLevel":"HIGH"}`, `"thinkingLevel"`, ""},
+		{"unknown thinkingLevel", `{"thinkingLevel":"ultra"}`, `"thinkingLevel"`, ""},
+		{"empty thinkingLevel", `{"thinkingLevel":""}`, `"thinkingLevel"`, ""},
+		{"null thinkingLevel", `{"thinkingLevel":null}`, `"thinkingLevel"`, ""},
+		{"numeric thinkingLevel", `{"thinkingLevel":1}`, `"thinkingLevel"`, ""},
+		{"thinkingLevels array", `{"thinkingLevels":[]}`, `"thinkingLevels"`, ""},
+		{"thinkingLevels null", `{"thinkingLevels":null}`, `"thinkingLevels"`, ""},
+		{"thinkingLevels unknown level", `{"thinkingLevels":{"turbo":{"x":1}}}`, "turbo", ""},
+		{"thinkingLevels null overlay", `{"thinkingLevels":{"high":null}}`, `"thinkingLevels"`, ""},
+		{"thinkingLevels array overlay", `{"thinkingLevels":{"high":[]}}`, `"thinkingLevels"`, ""},
+		{"thinkingLevels reserved field", `{"thinkingLevels":{"high":{"temperature":1}}}`, "reserved", ""},
+		{"model thinkingLevels array", `{"models":{"m":{"thinkingLevels":[]}}}`, "thinkingLevels", ""},
+		{"model thinkingLevels null", `{"models":{"m":{"thinkingLevels":null}}}`, "thinkingLevels", ""},
+		{"model thinkingLevels unknown level", `{"models":{"m":{"thinkingLevels":{"turbo":{}}}}}`, "turbo", ""},
+		{"model thinkingLevels reserved field", `{"models":{"m":{"thinkingLevels":{"high":{"stream":true}}}}}`, "reserved", ""},
+		{"reserved secret value not leaked", `{"request":{"model":"SECRET_VALUE"}}`, "reserved", "SECRET_VALUE"},
+	}
+	for _, tt := range invalid {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := parseLLMConfig([]byte(tt.data), llmConfigTestEnv(nil))
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("expected error containing %q, got %v", tt.want, err)
+			}
+			if tt.notWant != "" && strings.Contains(err.Error(), tt.notWant) {
+				t.Fatalf("error leaked %q: %v", tt.notWant, err)
+			}
+		})
+	}
+}
+
+func TestTL1_ResolveLLMCLI_ThinkingPrecedence(t *testing.T) {
+	cfg := writeTestLLMConfig(t, `{
+		"baseUrl":"http://config/v1",
+		"model":"m",
+		"thinkingLevel":"low",
+		"thinkingLevels":{"low":{"level":"low-overlay"},"high":{"level":"high-overlay"}}
+	}`)
+
+	t.Run("config default", func(t *testing.T) {
+		opts := &Options{Getenv: llmConfigTestEnv(map[string]string{"SKILLVET_LLM_CONFIG": cfg})}
+		settings, err := resolveLLMCLI(opts, llmCLIFlags{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if settings.Customization.ThinkingLevel != "low" {
+			t.Fatalf("expected config thinking level low, got %q", settings.Customization.ThinkingLevel)
+		}
+	})
+
+	t.Run("env overrides config", func(t *testing.T) {
+		opts := &Options{Getenv: llmConfigTestEnv(map[string]string{
+			"SKILLVET_LLM_CONFIG":         cfg,
+			"SKILLVET_LLM_THINKING_LEVEL": "high",
+		})}
+		settings, err := resolveLLMCLI(opts, llmCLIFlags{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if settings.Customization.ThinkingLevel != "high" {
+			t.Fatalf("expected env thinking level high, got %q", settings.Customization.ThinkingLevel)
+		}
+	})
+
+	t.Run("flag overrides config and invalid env", func(t *testing.T) {
+		opts := &Options{Getenv: llmConfigTestEnv(map[string]string{
+			"SKILLVET_LLM_CONFIG":         cfg,
+			"SKILLVET_LLM_THINKING_LEVEL": "bogus",
+		})}
+		settings, err := resolveLLMCLI(opts, llmCLIFlags{ThinkingLevel: "max", ThinkingLevelSet: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if settings.Customization.ThinkingLevel != "max" {
+			t.Fatalf("expected flag thinking level max, got %q", settings.Customization.ThinkingLevel)
+		}
+	})
+
+	t.Run("unset uses no thinking level", func(t *testing.T) {
+		opts := &Options{Getenv: llmConfigTestEnv(nil)}
+		settings, err := resolveLLMCLI(opts, llmCLIFlags{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if settings.Customization.ThinkingLevel != "" {
+			t.Fatalf("expected unset thinking level, got %q", settings.Customization.ThinkingLevel)
+		}
+	})
+
+	t.Run("invalid flag fails", func(t *testing.T) {
+		opts := &Options{Getenv: llmConfigTestEnv(nil)}
+		_, err := resolveLLMCLI(opts, llmCLIFlags{ThinkingLevel: "bogus", ThinkingLevelSet: true})
+		if err == nil || !strings.Contains(err.Error(), "--thinking-level") {
+			t.Fatalf("expected flag error, got %v", err)
+		}
+	})
+
+	t.Run("empty explicit flag fails", func(t *testing.T) {
+		opts := &Options{Getenv: llmConfigTestEnv(map[string]string{"SKILLVET_LLM_THINKING_LEVEL": "high"})}
+		_, err := resolveLLMCLI(opts, llmCLIFlags{ThinkingLevel: "", ThinkingLevelSet: true})
+		if err == nil || !strings.Contains(err.Error(), "--thinking-level") {
+			t.Fatalf("expected empty flag error, got %v", err)
+		}
+	})
+
+	t.Run("invalid env fails", func(t *testing.T) {
+		opts := &Options{Getenv: llmConfigTestEnv(map[string]string{"SKILLVET_LLM_THINKING_LEVEL": "bogus"})}
+		_, err := resolveLLMCLI(opts, llmCLIFlags{})
+		if err == nil || !strings.Contains(err.Error(), "SKILLVET_LLM_THINKING_LEVEL") {
+			t.Fatalf("expected env error, got %v", err)
+		}
+	})
+}

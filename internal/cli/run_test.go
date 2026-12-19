@@ -721,6 +721,9 @@ func TestR17_README_CoversRequiredTopics(t *testing.T) {
 		"--llm-config",
 		"SKILLVET_LLM_CONFIG",
 		"SKILLVET_LLM_TIMEOUT",
+		"--thinking-level",
+		"SKILLVET_LLM_THINKING_LEVEL",
+		"thinkingLevels",
 		"LLM configuration",
 		"Header interpolation",
 		"reserved request",
@@ -4076,4 +4079,212 @@ func TestV8_Review_JSONKeyFileError(t *testing.T) {
 	if res.code != 3 || res.stdout != "{\"results\":[]}\n" || !strings.Contains(res.stderr, "error:") {
 		t.Fatalf("unexpected review JSON key-file error: %+v", res)
 	}
+}
+
+// --- TL1-TL5: thinking level support ---
+
+func TestTL1_TL4_ThinkingLevelCLI(t *testing.T) {
+	t.Run("review config default env and flag precedence", func(t *testing.T) {
+		dir := makeCleanLintSkill(t, "my-skill")
+		server := newCLIReviewServer(t, func(call int) (int, string) {
+			return http.StatusOK, cliChatEnvelope(cliFindingsContent())
+		})
+		cfg := writeCLILLMConfig(t, cliLLMConfigJSON(t, map[string]any{
+			"baseUrl":       server.URL,
+			"model":         "cfg-model",
+			"thinkingLevel": "high",
+			"request":       map[string]any{"provider": map[string]any{"sort": "price"}},
+			"thinkingLevels": map[string]any{
+				"high": map[string]any{"provider": map[string]any{"sort": "global-high"}, "global_high": true},
+				"low":  map[string]any{"provider": map[string]any{"sort": "global-low"}},
+			},
+			"models": map[string]any{
+				"cfg-model": map[string]any{
+					"request": map[string]any{"base_marker": true},
+					"thinkingLevels": map[string]any{
+						"high": map[string]any{"provider": map[string]any{"sort": "model-high"}, "model_high": true},
+					},
+				},
+			},
+		}))
+		// Config default high.
+		res := run(t, []string{"review", "--llm-config", cfg, dir}, nil, false)
+		if res.code != 0 || res.stderr != "" {
+			t.Fatalf("config default review: %+v", res)
+		}
+		raw := server.LastRaw
+		provider := raw["provider"].(map[string]any)
+		if provider["sort"] != "model-high" || raw["global_high"] != true || raw["model_high"] != true || raw["base_marker"] != true {
+			t.Fatalf("unexpected config default high request: %#v", raw)
+		}
+		// Env low overrides config default.
+		env := map[string]string{"SKILLVET_LLM_THINKING_LEVEL": "low"}
+		res = run(t, []string{"review", "--llm-config", cfg, dir}, env, false)
+		if res.code != 0 || res.stderr != "" {
+			t.Fatalf("env low review: %+v", res)
+		}
+		raw = server.LastRaw
+		provider = raw["provider"].(map[string]any)
+		if provider["sort"] != "global-low" || raw["global_high"] != nil || raw["base_marker"] != true {
+			t.Fatalf("unexpected env low request: %#v", raw)
+		}
+		// Flag high overrides env low.
+		res = run(t, []string{"review", "--llm-config", cfg, "--thinking-level", "high", dir}, env, false)
+		if res.code != 0 || res.stderr != "" {
+			t.Fatalf("flag high review: %+v", res)
+		}
+		if server.LastRaw["provider"].(map[string]any)["sort"] != "model-high" {
+			t.Fatalf("flag high did not override env low: %#v", server.LastRaw)
+		}
+		// Unset config thinking level with --thinking-level off leaves base request.
+		cfgNoDefault := writeCLILLMConfig(t, cliLLMConfigJSON(t, map[string]any{
+			"baseUrl": server.URL,
+			"model":   "cfg-model",
+			"request": map[string]any{"base_marker": true},
+		}))
+		res = run(t, []string{"review", "--llm-config", cfgNoDefault, "--thinking-level", "off", dir}, nil, false)
+		if res.code != 0 || res.stderr != "" {
+			t.Fatalf("no-overlay review: %+v", res)
+		}
+		if server.LastRaw["provider"] != nil || server.LastRaw["base_marker"] != true {
+			t.Fatalf("level without overlay should leave base request: %#v", server.LastRaw)
+		}
+	})
+
+	t.Run("eval applies level overlays to execution and judge", func(t *testing.T) {
+		dir := makeCLIEvalSkill(t, cliEvalManifest(map[string]any{
+			"id":              "judge",
+			"prompt":          "p",
+			"expected_output": "expected",
+			"assertions":      []map[string]any{{"type": "contains", "value": "actual"}},
+		}))
+		server := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			if call == 1 {
+				return http.StatusOK, cliChatEnvelope("actual")
+			}
+			return http.StatusOK, cliChatEnvelope(cliEvalJudgeContent(true, "ok", "e"))
+		})
+		cfg := writeCLILLMConfig(t, cliLLMConfigJSON(t, map[string]any{
+			"baseUrl":    server.URL,
+			"model":      "exec-model",
+			"judgeModel": "judge-model",
+			"thinkingLevels": map[string]any{
+				"high": map[string]any{"provider": map[string]any{"zdr": true}, "global_high": true},
+			},
+			"models": map[string]any{
+				"exec-model": map[string]any{
+					"thinkingLevels": map[string]any{"high": map[string]any{"provider": map[string]any{"sort": "exec-high"}, "exec_high": true}},
+				},
+				"judge-model": map[string]any{
+					"thinkingLevels": map[string]any{"high": map[string]any{"provider": map[string]any{"sort": "judge-high"}, "judge_high": true}},
+				},
+			},
+		}))
+		res := run(t, []string{"eval", "--llm-config", cfg, "--thinking-level", "high", dir}, nil, false)
+		if res.code != 0 || res.stderr != "" || len(server.Requests) != 2 {
+			t.Fatalf("unexpected eval thinking result: %+v calls=%d", res, len(server.Requests))
+		}
+		execRaw, judgeRaw := server.Raw[0], server.Raw[1]
+		if execRaw["provider"].(map[string]any)["sort"] != "exec-high" || execRaw["provider"].(map[string]any)["zdr"] != true || execRaw["global_high"] != true || execRaw["exec_high"] != true || execRaw["judge_high"] != nil {
+			t.Fatalf("unexpected execution overlay: %#v", execRaw)
+		}
+		if judgeRaw["provider"].(map[string]any)["sort"] != "judge-high" || judgeRaw["provider"].(map[string]any)["zdr"] != true || judgeRaw["global_high"] != true || judgeRaw["judge_high"] != true || judgeRaw["exec_high"] != nil {
+			t.Fatalf("unexpected judge overlay: %#v", judgeRaw)
+		}
+	})
+
+	t.Run("trigger applies thinking overlay", func(t *testing.T) {
+		dir := makeCLITriggerSkill(t, cliTriggerManifest(simpleTriggerCase("pos", true)))
+		server := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			return http.StatusOK, cliChatEnvelope(cliTriggerResponse(true, "yes"))
+		})
+		cfg := writeCLILLMConfig(t, cliLLMConfigJSON(t, map[string]any{
+			"baseUrl": server.URL,
+			"model":   "trigger-model",
+			"models": map[string]any{
+				"trigger-model": map[string]any{
+					"thinkingLevels": map[string]any{"high": map[string]any{"provider": map[string]any{"sort": "trigger-high"}, "trigger_high": true}},
+				},
+			},
+		}))
+		res := run(t, []string{"trigger", "--llm-config", cfg, "--thinking-level", "high", dir}, nil, false)
+		if res.code != 0 || res.stderr != "" || len(server.Raw) != 1 {
+			t.Fatalf("unexpected trigger thinking result: %+v calls=%d", res, len(server.Raw))
+		}
+		raw := server.Raw[0]
+		if raw["provider"].(map[string]any)["sort"] != "trigger-high" || raw["trigger_high"] != true {
+			t.Fatalf("unexpected trigger thinking overlay: %#v", raw)
+		}
+	})
+
+	t.Run("compare applies thinking overlays to sides and judge", func(t *testing.T) {
+		cur := makeCLICompareSkill(t, "cur-skill", "CURRENT_BODY\n")
+		base := makeCLICompareSkill(t, "base-skill", "BASELINE_BODY\n")
+		writeCLIEvalManifest(t, cur, cliEvalManifest(simpleEvalCase("case", "ok")))
+		server := newCLIEvalServer(t, func(call int, req cliEvalRequest) (int, string) {
+			if call <= 2 {
+				return http.StatusOK, cliChatEnvelope("ok")
+			}
+			return http.StatusOK, cliChatEnvelope(cliCompareJudgeContent("tie", "same", "e"))
+		})
+		cfg := writeCLILLMConfig(t, cliLLMConfigJSON(t, map[string]any{
+			"baseUrl":    server.URL,
+			"model":      "exec-model",
+			"judgeModel": "judge-model",
+			"models": map[string]any{
+				"exec-model":  map[string]any{"thinkingLevels": map[string]any{"high": map[string]any{"exec_high": true}}},
+				"judge-model": map[string]any{"thinkingLevels": map[string]any{"high": map[string]any{"judge_high": true}}},
+			},
+		}))
+		res := run(t, []string{"compare", "--llm-config", cfg, "--thinking-level", "high", cur, base}, nil, false)
+		if res.code != 0 || res.stderr != "" || len(server.Raw) != 3 {
+			t.Fatalf("unexpected compare thinking result: %+v calls=%d", res, len(server.Raw))
+		}
+		if server.Raw[0]["exec_high"] != true || server.Raw[1]["exec_high"] != true || server.Raw[2]["judge_high"] != true || server.Raw[2]["exec_high"] != nil {
+			t.Fatalf("unexpected compare thinking overlays: %#v", server.Raw)
+		}
+	})
+
+	t.Run("invalid flag/env levels fail before provider", func(t *testing.T) {
+		dir := makeCleanLintSkill(t, "my-skill")
+		server := newCLIReviewServer(t, func(call int) (int, string) {
+			return http.StatusOK, cliChatEnvelope(cliFindingsContent())
+		})
+		cfg := writeCLILLMConfig(t, cliLLMConfigJSON(t, map[string]any{"baseUrl": server.URL, "model": "m"}))
+		res := run(t, []string{"review", "--llm-config", cfg, "--thinking-level", "bogus", dir}, nil, false)
+		if res.code != 2 || res.stdout != "" || !strings.Contains(res.stderr, "thinking-level") || server.Calls != 0 {
+			t.Fatalf("invalid flag level result: %+v calls=%d", res, server.Calls)
+		}
+		res = run(t, []string{"review", "--llm-config", cfg, dir}, map[string]string{"SKILLVET_LLM_THINKING_LEVEL": "bogus"}, false)
+		if res.code != 2 || res.stdout != "" || !strings.Contains(res.stderr, "SKILLVET_LLM_THINKING_LEVEL") || server.Calls != 0 {
+			t.Fatalf("invalid env level result: %+v calls=%d", res, server.Calls)
+		}
+		// A valid flag overrides an invalid env value.
+		res = run(t, []string{"review", "--llm-config", cfg, "--thinking-level", "high", dir}, map[string]string{"SKILLVET_LLM_THINKING_LEVEL": "bogus"}, false)
+		if res.code != 0 || server.Calls != 1 {
+			t.Fatalf("valid flag should override invalid env: %+v calls=%d", res, server.Calls)
+		}
+		// Non-LLM commands ignore thinking-level environment config.
+		valid := makeValidSkill(t, "valid-skill")
+		res = run(t, []string{"validate", valid}, map[string]string{"SKILLVET_LLM_THINKING_LEVEL": "bogus"}, false)
+		if res.code != 0 || res.stderr != "" {
+			t.Fatalf("validate must ignore thinking-level env: %+v", res)
+		}
+	})
+
+	t.Run("help includes thinking flag and env", func(t *testing.T) {
+		for _, cmd := range []string{"review", "eval", "trigger", "compare"} {
+			for _, args := range [][]string{{cmd, "--help"}, {cmd, "-h"}, {"help", cmd}} {
+				res := run(t, args, nil, false)
+				if res.code != 0 || res.stderr != "" {
+					t.Fatalf("args %v: expected help exit 0, got %+v", args, res)
+				}
+				for _, want := range []string{"--thinking-level", "SKILLVET_LLM_THINKING_LEVEL"} {
+					if !strings.Contains(res.stdout, want) {
+						t.Fatalf("args %v: help missing %q:\n%s", args, want, res.stdout)
+					}
+				}
+			}
+		}
+	})
 }

@@ -68,7 +68,7 @@ skillvet eval --json --base-url http://localhost:11434/v1 --model llama3 ./my-sk
 skillvet eval --runs 3 --pass-threshold 0.67 --base-url http://localhost:11434/v1 --model llama3 ./my-skill
 skillvet eval --paired --json --base-url http://localhost:11434/v1 --model llama3 ./my-skill
 skillvet eval --allow-verify-scripts --base-url http://localhost:11434/v1 --model llama3 ./my-skill
-skillvet review --llm-config ./llm-config.json ./my-skill
+skillvet review --llm-config ./llm-config.json --thinking-level high ./my-skill
 skillvet trigger --base-url http://localhost:11434/v1 --model llama3 ./my-skill
 skillvet compare --base-url http://localhost:11434/v1 --model llama3 ./current-skill ./baseline-skill
 skillvet --help
@@ -103,6 +103,7 @@ and `eval` require exactly one skill directory and only call the network when co
 | `--judge-model` | Eval/compare: judge model name (env `SKILLVET_LLM_JUDGE_MODEL`, then config `judgeModel`, default effective model). |
 | `--api-key-file` | Review/eval/trigger/compare: file containing the provider API key (env fallback `SKILLVET_LLM_API_KEY`; secrets are not accepted as flags or config). |
 | `--llm-config` | Review/eval/trigger/compare: path to an LLM configuration JSON file (env fallback `SKILLVET_LLM_CONFIG`; no automatic discovery). |
+| `--thinking-level` | Review/eval/trigger/compare: select a thinking overlay (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; flag > `SKILLVET_LLM_THINKING_LEVEL` > config `thinkingLevel` > unset). |
 | `--timeout` | Review/eval/trigger/compare: provider request timeout (flag > `SKILLVET_LLM_TIMEOUT` > config `timeout` > `60s`; must be positive). |
 | `--runs` | Eval/trigger: number of runs per case (default `1`, must be >= 1). |
 | `--pass-threshold` | Eval/trigger: case pass-rate threshold (eval default `1.0`; trigger default `0.5`; `0 < T <= 1`). |
@@ -115,13 +116,13 @@ and `eval` require exactly one skill directory and only call the network when co
 Persistent flags (`--json`, `-q/--quiet`, `--no-color`) are order-independent relative
 to the subcommand and positional arguments. `--strict` and positional arguments are
 order-independent after the `lint`, `audit`, or `review` subcommand. Review local flags
-(`--strict`, `--base-url`, `--model`, `--api-key-file`, `--llm-config`, `--timeout`, `--no-cache`)
-and the path are order-independent after `review`. Eval local flags (`--evals`,
-`--base-url`, `--model`, `--judge-model`, `--api-key-file`, `--llm-config`, `--timeout`,
-`--runs`, `--pass-threshold`, `--paired`, `--allow-verify-scripts`) and the path are
-order-independent after `eval`. Trigger local flags and the path are order-independent
-after `trigger`; compare local flags and both paths are order-independent after
-`compare`. `--` terminates flag parsing.
+(`--strict`, `--base-url`, `--model`, `--api-key-file`, `--llm-config`, `--thinking-level`,
+`--timeout`, `--no-cache`) and the path are order-independent after `review`. Eval local
+flags (`--evals`, `--base-url`, `--model`, `--judge-model`, `--api-key-file`,
+`--llm-config`, `--thinking-level`, `--timeout`, `--runs`, `--pass-threshold`, `--paired`,
+`--allow-verify-scripts`) and the path are order-independent after `eval`. Trigger local
+flags and the path are order-independent after `trigger`; compare local flags and both
+paths are order-independent after `compare`. `--` terminates flag parsing.
 
 Color is enabled only when all of the following hold: `--no-color` is absent,
 `NO_COLOR` is unset/empty, `FORCE_COLOR` is unset/empty/`0` **or** stdout is a TTY
@@ -533,6 +534,7 @@ users, using, when, whenever, will, with, you, your`.
   "model": "openrouter/auto",
   "judgeModel": "openrouter/auto",
   "timeout": "60s",
+  "thinkingLevel": "high",
   "headers": {
     "HTTP-Referer": "https://example.com",
     "X-Title": "$APP_TITLE"
@@ -541,29 +543,44 @@ users, using, when, whenever, will, with, you, your`.
     "provider": {"allow_fallbacks": true, "data_collection": "deny", "zdr": true},
     "plugins": [{"id": "auto-router"}]
   },
+  "thinkingLevels": {
+    "high": {"provider": {"sort": "quality"}},
+    "low": {"provider": {"sort": "price"}}
+  },
   "models": {
     "openrouter/auto": {
       "headers": {"X-Route": "model-value"},
-      "request": {"provider": {"sort": "price"}}
+      "request": {"provider": {"sort": "price"}},
+      "thinkingLevels": {
+        "high": {"provider": {"sort": "throughput"}}
+      }
     }
   }
 }
 ```
 
 - Allowed structural fields are `baseUrl`, `model`, `judgeModel`, `timeout`,
-  `headers`, `request`, and `models`. Unknown fields, duplicate keys, wrong types,
-  structural nulls, empty required strings, non-positive durations, API-key fields,
-  reserved request fields (`model`, `messages`, `temperature`, `stream`), and sensitive
-  headers (`Content-Type`, `Authorization`) are rejected before any provider call.
+  `headers`, `request`, `thinkingLevel`, `thinkingLevels`, and `models`. Unknown fields,
+  duplicate keys, wrong types, structural nulls, empty required strings, non-positive
+  durations, API-key fields, reserved request fields (`model`, `messages`, `temperature`,
+  `stream`), and sensitive headers (`Content-Type`, `Authorization`) are rejected before
+  any provider call.
 - `request` contains arbitrary JSON request extensions. Header maps are string maps.
   Model overrides apply by exact model name; execution and judge requests select their
   own effective overrides, and compare applies execution settings symmetrically to both
   sides.
 - Precedence for connection settings is explicit CLI flag > corresponding environment
   variable (`SKILLVET_LLM_BASE_URL`, `SKILLVET_LLM_MODEL`, `SKILLVET_LLM_JUDGE_MODEL`,
-  `SKILLVET_LLM_TIMEOUT`) > config file > defaults. `--api-key-file` overrides
-  `SKILLVET_LLM_API_KEY`; keys are never read from config. Invalid explicit values do
-  not silently fall back.
+  `SKILLVET_LLM_TIMEOUT`, `SKILLVET_LLM_THINKING_LEVEL`) > config file > defaults.
+  `--api-key-file` overrides `SKILLVET_LLM_API_KEY`; keys are never read from config.
+  Invalid explicit values do not silently fall back.
+- Thinking levels are `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`.
+  `--thinking-level`, `SKILLVET_LLM_THINKING_LEVEL`, and config `thinkingLevel` select a
+  level (flag > env > config; unset applies no overlay); config `thinkingLevels` maps
+  (global and per-model) contain request extensions for that level. Effective requests
+  merge base global -> base model -> global selected-level -> model selected-level and
+  apply to execution and judge calls. No Pi import/runtime or implicit thinking default
+  is used.
 - Header interpolation supports `$NAME`, `${NAME}`, and `$$` (literal dollar) using the
   process environment. Missing/empty variables and malformed references are config
   errors. Expansion is nonrecursive; body values are literal; `!command` values are
@@ -589,8 +606,9 @@ never call the network.
   `SKILLVET_LLM_MODEL`, which override config `baseUrl`/`model`.
 - API key: `--api-key-file` (trimmed file content) overrides `SKILLVET_LLM_API_KEY`;
   if neither is set, no `Authorization` header is sent. Secrets are never flags or config.
-- `--llm-config` / `SKILLVET_LLM_CONFIG` loads shared headers and request extensions;
-  see [LLM configuration](#llm-configuration).
+- `--llm-config` / `SKILLVET_LLM_CONFIG` loads shared headers, request extensions, and
+  thinking overlays; `--thinking-level` / `SKILLVET_LLM_THINKING_LEVEL` selects one.
+  See [LLM configuration](#llm-configuration).
 - Endpoint: trailing `/` is trimmed; `/chat/completions` is appended unless the base
   URL already ends with it.
 - Request: `POST` JSON `{model, temperature: 0, messages: [system, user]}` with

@@ -192,3 +192,26 @@
 | A103 | Model-level headers override global headers case-insensitively, preserving Phase 1's intended precedence despite casing differences. | HTTP field names are case-insensitive; current resolver incorrectly retains both spellings. |
 | A104 | Review cache keys include a version marker, existing prompt/model/base URL/bundle components, and canonical effective request extensions and case-normalized custom headers; API keys are excluded. Old keys are not read. Equivalent effective settings produce the same key; changed effective settings miss. | Prevents reuse across incompatible requests while honoring Q53. |
 | A105 | No config path means no file access. A config-file I/O error emits the command's existing pre-case exit-3 JSON shape when `--json` is selected; invalid config/env returns 2, prints a diagnostic to stderr, and leaves stdout empty. | Aligns with Q55 and existing output contracts. |
+
+## Follow-up 12 clarifications
+
+| ID | Type | Question | Answer | Resolution |
+|----|------|----------|--------|------------|
+| Q57 | Ambiguity | Thinking-level CLI/config surface? | Add `--thinking-level` plus `SKILLVET_LLM_THINKING_LEVEL` env fallback and config `thinkingLevel` default; flag > env > config > unset. | Answered |
+| Q58 | Ambiguity | How does a level affect the request? | Native global/per-model `thinkingLevels` maps of level → arbitrary request extensions; no built-in provider-specific field. | Answered |
+| Q59 | Ambiguity | Allowed levels/default behavior? | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; unset means no overlay; selected level with no matching overlay leaves the base request unchanged. | Answered |
+| Q60 | Ambiguity | Merge/application scope? | Base global → base model → global level overlay → model level overlay; applies to execution and judge calls; cache key uses effective request. | Answered |
+
+## Follow-up 12 assumptions
+
+| ID | Assumption | Rationale |
+|----|------------|-----------|
+| A106 | Thinking-level names are exact lowercase values from the seven-level set; no aliases or case folding. | Consistent with Pi levels and deterministic config validation. |
+| A107 | Global config `thinkingLevels` and each model override's `thinkingLevels` map allowed level names to JSON request objects; unknown level keys, nulls, wrong types, and reserved request fields are config errors. | Strict schema catches typos before provider calls. |
+| A108 | Per-level overlays affect request extensions only, never headers or connection settings. | Thinking levels control model request behavior, not transport/auth. |
+| A109 | Merge order is global base request, model base request, global selected-level request, model selected-level request; existing object/array/scalar/null merge semantics apply. | Extends Phase 1/2 deterministic merge rules. |
+| A110 | If selected level has no global/model overlay, the effective request is the base request; if no level is selected, no overlay is applied even when configured. | Matches clarified no-implicit-default behavior. |
+| A111 | Invalid flag/env/config levels exit `2` with empty stdout and stderr diagnostics; config I/O remains exit `3`; config validation checks all defined level overlays including unused models/levels. | Preserves existing config error contracts. |
+| A112 | Thinking-level request overlays are applied to every LLM operation (review, eval execution/judge, trigger, compare sides/judge); selected model-level overlays use the actual request model independently. | Consistent with existing customization model selection. |
+| A113 | Review cache keys continue to hash the effective request after thinking overlays; no separate level field is required, so identical effective requests share a cache entry. | Cache isolation follows effective request semantics. |
+| A114 | Help/docs identify `--thinking-level` and `SKILLVET_LLM_THINKING_LEVEL`; no Pi import/runtime features are added and Pi files are never read. | Implements the requested non-Pi Phase 4 scope. |

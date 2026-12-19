@@ -46,7 +46,7 @@ Key hard rules:
 
 `skillvet review <path>` runs an opt-in LLM rubric review on exactly one skill directory.
 
-- Provider config: `--base-url`, `--model`, `--api-key-file`, `--llm-config`/`SKILLVET_LLM_CONFIG`, `--timeout`, `--no-cache`, `--strict`. Precedence: flag > env (`SKILLVET_LLM_*`, `SKILLVET_LLM_TIMEOUT`) > config > default; `--api-key-file` (trimmed) > `SKILLVET_LLM_API_KEY`; no key means no `Authorization` header. See the LLM configuration reference for details. Secrets are never flags/config.
+- Provider config: `--base-url`, `--model`, `--api-key-file`, `--llm-config`/`SKILLVET_LLM_CONFIG`, `--thinking-level`/`SKILLVET_LLM_THINKING_LEVEL`, `--timeout`, `--no-cache`, `--strict`. Precedence: flag > env (`SKILLVET_LLM_*`) > config > default; `--api-key-file` > `SKILLVET_LLM_API_KEY`; no key means no `Authorization` header. See the LLM configuration reference for details. Secrets are never flags/config.
 - Endpoint: trailing slash is trimmed; /chat/completions is appended unless already present. Request is `POST` JSON `{model, temperature: 0, messages: [system, user]}` with `Content-Type: application/json` and optional `Authorization: Bearer <key>`.
 - The user message is the skill review bundle: manifest of all regular files sorted by relative path plus capped content of SKILL.md, referenced Markdown, and scripts text (64 KiB/file, 256 KiB total, UTF-8 rune-boundary truncation). The bundle excludes the absolute skill path.
 - Prompt version `2` rubric IDs: `description-what-when`, `body-sections`, `compatibility-necessity`, `script-quality`, `reference-focus`, `split-advice`, `grounding-verification`, `scope-coherence`, `trigger-precision`, `recovery-gotchas`, `reference-load-guidance`. License review is excluded.

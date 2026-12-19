@@ -53,15 +53,35 @@ type chatOptions struct {
 // LLMRequestCustomization contains provider-neutral custom headers and request
 // extensions, with optional exact-model overrides.
 type LLMRequestCustomization struct {
-	Headers map[string]string
-	Request map[string]any
-	Models  map[string]LLMModelRequestCustomization
+	Headers        map[string]string
+	Request        map[string]any
+	ThinkingLevel  string
+	ThinkingLevels map[string]map[string]any
+	Models         map[string]LLMModelRequestCustomization
 }
 
 // LLMModelRequestCustomization overrides customization for one exact model name.
 type LLMModelRequestCustomization struct {
-	Headers map[string]string
-	Request map[string]any
+	Headers        map[string]string
+	Request        map[string]any
+	ThinkingLevels map[string]map[string]any
+}
+
+var supportedThinkingLevels = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
+
+// SupportedThinkingLevels returns the accepted lowercase thinking level names.
+func SupportedThinkingLevels() []string {
+	return append([]string{}, supportedThinkingLevels...)
+}
+
+// IsValidThinkingLevel reports whether level is one of the supported names.
+func IsValidThinkingLevel(level string) bool {
+	for _, supported := range supportedThinkingLevels {
+		if level == supported {
+			return true
+		}
+	}
+	return false
 }
 
 var reservedLLMRequestFields = []string{"messages", "model", "stream", "temperature"}
@@ -74,10 +94,16 @@ func ValidateLLMRequestCustomization(customization LLMRequestCustomization) erro
 }
 
 func validateLLMRequestCustomization(customization LLMRequestCustomization) error {
+	if customization.ThinkingLevel != "" && !IsValidThinkingLevel(customization.ThinkingLevel) {
+		return fmt.Errorf("invalid llm request customization: thinking level must be one of %s", strings.Join(supportedThinkingLevels, ", "))
+	}
 	if err := validateCustomHeaders("global", customization.Headers); err != nil {
 		return err
 	}
 	if err := validateCustomRequest("global", customization.Request); err != nil {
+		return err
+	}
+	if err := validateThinkingLevels("global", customization.ThinkingLevels); err != nil {
 		return err
 	}
 	modelNames := make([]string, 0, len(customization.Models))
@@ -94,6 +120,30 @@ func validateLLMRequestCustomization(customization LLMRequestCustomization) erro
 			return err
 		}
 		if err := validateCustomRequest("model "+fmt.Sprintf("%q", name), model.Request); err != nil {
+			return err
+		}
+		if err := validateThinkingLevels("model "+fmt.Sprintf("%q", name), model.ThinkingLevels); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateThinkingLevels(layer string, levels map[string]map[string]any) error {
+	names := make([]string, 0, len(levels))
+	for name := range levels {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, level := range names {
+		if !IsValidThinkingLevel(level) {
+			return fmt.Errorf("invalid llm request customization: %s thinking level %q is not supported", layer, level)
+		}
+		request := levels[level]
+		if request == nil {
+			return fmt.Errorf("invalid llm request customization: %s thinking level %q request must be an object", layer, level)
+		}
+		if err := validateCustomRequest(layer+" thinking level "+fmt.Sprintf("%q", level), request); err != nil {
 			return err
 		}
 	}
@@ -171,7 +221,8 @@ func resolveLLMRequestCustomization(customization LLMRequestCustomization, model
 		headers[name] = value
 	}
 	request := mergeJSONMaps(customization.Request, nil)
-	if override, ok := customization.Models[model]; ok {
+	override, hasModelOverride := customization.Models[model]
+	if hasModelOverride {
 		for name, value := range override.Headers {
 			for existing := range headers {
 				if strings.EqualFold(existing, name) {
@@ -181,6 +232,16 @@ func resolveLLMRequestCustomization(customization LLMRequestCustomization, model
 			headers[name] = value
 		}
 		request = mergeJSONMaps(request, override.Request)
+	}
+	if customization.ThinkingLevel != "" {
+		if overlay, ok := customization.ThinkingLevels[customization.ThinkingLevel]; ok {
+			request = mergeJSONMaps(request, overlay)
+		}
+		if hasModelOverride {
+			if overlay, ok := override.ThinkingLevels[customization.ThinkingLevel]; ok {
+				request = mergeJSONMaps(request, overlay)
+			}
+		}
 	}
 	return headers, request, nil
 }

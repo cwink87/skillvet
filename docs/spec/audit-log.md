@@ -777,3 +777,68 @@ No functional defects were found in the Phase 1 lint heuristics, prompt v2 rubri
 - `go build ./...`, `mise run test`, `mise run lint`, and `mise run build` pass
 - `skillvet validate` / `lint` clean for the bundled skill
 - Coverage: `internal/skill` 90.5%, `internal/cli` 95.7% (before the final added paired-error test)
+
+## Follow-up 12 — Thinking level support (Phase 4, Pi runtime skipped)
+
+**Approvals:** Phase 4 scope confirmed via clarifications Q57–Q60 (flag + env + config surface; native global/per-model request overlays; seven exact lowercase levels with unset meaning no overlay; merge order base global → base model → global level → model level applied to execution/judge calls and effective cache keys). Behavioral spec additions (TL1–TL5, AC69–AC72, assumptions A106–A114) and Follow-up 12 plan approved before implementation. Pi importer/runtime, `~/.pi` reading, implicit Pi defaults, provider-specific thinking fields, and per-level headers are excluded.
+
+### TDD evidence
+
+1. **Task P12-A (core):** Added `TestTL2_ThinkingLevelValidation` and `TestTL3_ThinkingOverlayMerge`; tests failed to compile because thinking fields did not exist. Implemented supported-level helpers, validation for global/model thinking overlays (including unknown levels, null overlays, reserved fields, unused entries), and deterministic overlay merge with non-mutating values; tests passed.
+2. **Task P12-B (config/CLI):** Added `TestTL2_LLMConfigThinkingParsing` and `TestTL1_ResolveLLMCLI_ThinkingPrecedence`; failed on missing resolver/config fields. Implemented strict parsing for `thinkingLevel`/`thinkingLevels`/model `thinkingLevels`, flag/env/config precedence, and validation before provider calls; tests passed. Added `TestTL1_TL4_ThinkingLevelCLI`; failed on missing `--thinking-level` flag/help; wired local flags, env help, and resolver fields through all four LLM commands; tests passed. Added `TestTL5_ReviewCacheThinkingLevels`; verified effective-request cache isolation and no-overlay key sharing.
+3. **Task P12-C (docs/skill):** Extended README topic test first; failed missing `--thinking-level`. Updated README, NOTES Phase 4, skill docs/reference, and added usage-skill eval case `thinking-level-overlays`. `skillvet validate`/`lint` clean; usage-skill eval 9/9 on final run (one earlier run had a non-deterministic failure in an existing compare case that passed on rerun without changes).
+
+### Changes
+
+- `internal/skill/llm.go` — thinking-level fields on global/model customization, supported-level validation, strict overlay validation, and deterministic merge order applying global/model level request overlays after base requests.
+- `internal/skill/llm_test.go`, `internal/skill/review_test.go` — thinking validation/merge and review-cache isolation tests.
+- `internal/cli/llm_config.go` — strict config parsing for `thinkingLevel` and global/model `thinkingLevels`; `SKILLVET_LLM_THINKING_LEVEL` fallback; flag > env > config resolution; invalid explicit levels exit 2 before provider calls.
+- `internal/cli/llm_config_test.go`, `internal/cli/run_test.go` — config/precedence and four-command CLI acceptance tests, help validation, cache behavior, and invalid-level tests.
+- `internal/cli/run.go` — `--thinking-level` flags and `SKILLVET_LLM_THINKING_LEVEL` help for review/eval/trigger/compare; wiring into resolver/settings.
+- `README.md`, `NOTES.md`, `.agents/skills/skillvet/{SKILL.md,references/llm-config.md,references/commands.md,evals/evals.json}` — docs, Phase 4 scope, skill guidance, and eval coverage.
+- `docs/spec/{behavioral-spec,clarification-log,context-map,intent-brief,plan,audit-log}.md` — spec/plan/audit updates.
+
+### Verification evidence
+
+```text
+$ mise exec -- go test -count=1 ./...
+ok  	github.com/cwink87/skillvet/internal/cli	0.793s
+ok  	github.com/cwink87/skillvet/internal/skill	0.920s
+
+$ mise exec -- go vet ./...
+(no output, exit 0)
+
+$ mise exec -- go build ./...
+(no output, exit 0)
+
+$ mise exec -- golangci-lint run
+0 issues.
+
+$ mise run test && mise run lint && mise run build
+all pass; build wrote ./skillvet
+
+$ ./skillvet validate .agents/skills/skillvet && ./skillvet lint .agents/skills/skillvet
+.agents/skills/skillvet: valid
+.agents/skills/skillvet: ok
+```
+
+- Test count: 231 top-level `--- PASS` tests, 0 failures.
+- Usage-skill eval: 9/9 cases pass on final run (`thinking-level-overlays` added).
+- File inventory matches declared Follow-up 12 scope; untracked `.agents/skills/idea-to-implementation/` and research docs remain untouched.
+- Review limitation: no independent reviewer/subagent available; mechanical evidence is targeted tests, full suite, vet, lint, build, skill validate/lint/eval, and inventory.
+
+### Follow-up 12 requirement evidence
+
+| Requirement | Tests |
+|-------------|-------|
+| TL2–TL3, AC70–AC71 | `TestTL2_ThinkingLevelValidation`, `TestTL3_ThinkingOverlayMerge` |
+| TL1, AC69 | `TestTL2_LLMConfigThinkingParsing`, `TestTL1_ResolveLLMCLI_ThinkingPrecedence`, `TestTL1_TL4_ThinkingLevelCLI` |
+| TL4, AC71 | `TestTL1_TL4_ThinkingLevelCLI` (eval execution/judge, trigger, compare sides/judge) |
+| TL5, AC72 | `TestTL5_ReviewCacheThinkingLevels` |
+
+### Updated measurements
+
+- **Functional correctness:** 231/231 top-level tests pass; AC1–AC72 covered.
+- **Regressions:** 0 existing tests weakened; all existing LLM and non-LLM contracts unchanged when no thinking level/overlay is configured.
+- **Human calibration:** predicted all tests pass after implementation; actual 231/231 pass, 0 failures. Usage-skill eval final run 9/9.
+- **Wall-clock / token cost:** not separately instrumented for this follow-up.

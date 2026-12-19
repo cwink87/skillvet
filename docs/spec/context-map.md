@@ -91,3 +91,11 @@
 - `internal/skill/review.go`: `reviewCacheKey` currently hashes prompt version, model, base URL, and bundle only; `Review` checks cache before calling the provider. Add versioned effective-customization isolation.
 - `internal/cli/run_test.go`, `internal/skill/llm_test.go`, `internal/skill/review_test.go`: existing fake providers and cache tests support fail-to-pass acceptance checks. CLI HTTP-error text assertions must change for LC13.
 - `README.md`, `.agents/skills/skillvet/`, `NOTES.md`, and `docs/spec/`: document the user-facing contract and track approvals and verification. Existing untracked idea skill and research documents are outside scope.
+
+## Follow-up 12 context map
+
+- `internal/skill/llm.go`: `LLMRequestCustomization`/`LLMModelRequestCustomization` already carry global/model headers and request extensions and resolve effective headers/request with reserved-field/header validation. Add thinking-level selection and per-level request overlay maps here; `resolveLLMRequestCustomization` is shared by review/eval/trigger/compare.
+- `internal/cli/llm_config.go`: strict duplicate-key JSON parser and `resolveLLMCLI` currently handle connection fields, headers/request/models, interpolation, timeout and config env/flag precedence. Add `thinkingLevel`/`thinkingLevels` parsing and flag/env/config resolution.
+- `internal/cli/run.go`: four LLM commands own `--llm-config`, config/flag resolution, help text and option passing. Add local `--thinking-level` flags and `SKILLVET_LLM_THINKING_LEVEL` help; pass selected customization unchanged through skill options.
+- `internal/skill/review.go`: cache key already hashes canonical effective request from `resolveLLMRequestCustomization`; no separate key-version change is expected if effective request changes.
+- `README.md`, `NOTES.md`, `.agents/skills/skillvet/`, `docs/spec/`: document the new surface and mark Phase 4 scope; existing untracked idea skill and research docs remain outside scope.

@@ -74,3 +74,19 @@
 **Constraints:** Preserve existing command output and error contracts where possible; API keys remain in `--api-key-file` or `SKILLVET_LLM_API_KEY`; use TDD and approval gates.
 
 **Open questions:** None; decisions Q51–Q55 and assumptions A98 onward are recorded in `clarification-log.md`.
+
+---
+
+## Follow-up 12 — Thinking level support (Phase 4, Pi runtime skipped)
+
+**Status:** Spec, plan, and implementation gate approved by user.
+
+**Idea:** Add provider-neutral thinking-level selection to all LLM commands using native skillvet request overlays, without importing Pi configuration or assuming provider-specific thinking fields.
+
+**Success:** A user can select `--thinking-level` (or env/config default), define global/per-model per-level request extensions, and have the selected overlay applied to every execution/judge call with all existing validation, precedence, cache-key, and error guarantees preserved.
+
+**Non-goals:** Pi config import, `--from-pi`/`--pi-models`, reading `~/.pi`, Pi thinking defaults, built-in provider-specific `reasoning_effort`/thinking fields, or per-level headers.
+
+**Constraints:** Same config precedence and strict validation as Phase 2; no behavior change when no level/overlay is supplied; tests first.
+
+**Open questions:** None; answered in `clarification-log.md` (Q57–Q60).

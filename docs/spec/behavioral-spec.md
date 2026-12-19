@@ -989,7 +989,7 @@ Traverse existing local `.md`/`.markdown` files inside the skill root reachable 
 
 ## Assumptions
 
-See `clarification-log.md` assumptions A1–A105.
+See `clarification-log.md` assumptions A1–A114.
 
 ## Glossary
 
@@ -1148,3 +1148,22 @@ Phase 2 supersedes LC7's Phase 1-only exclusions of CLI configuration and cache-
 | AC68 | LC13 | A provider echoing secrets/request content in an HTTP error does not expose them; existing CLI and non-LLM tests remain green with updated expected HTTP error text. |
 
 **Glossary:** Effective customization is the merged, interpolated headers and request extensions for the actual request model; structural fields are the config schema fields outside arbitrary request objects. Assumptions A98–A105 apply.
+
+## Thinking level support (Phase 4; Pi integration skipped)
+
+- **TL1 — Surface and precedence:** `review`, `eval`, `trigger`, and `compare` accept local `--thinking-level`; if absent, nonempty `SKILLVET_LLM_THINKING_LEVEL`; if absent, config `thinkingLevel`; otherwise no level. Flags override env/config. Invalid explicit values exit `2` with empty stdout; config-file I/O remains exit `3` with existing command-specific pre-case JSON shapes. No Pi file import/runtime or implicit thinking default is introduced.
+- **TL2 — Levels and schema:** Allowed levels are exactly `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. Config accepts optional top-level `thinkingLevel` (allowed level string), top-level `thinkingLevels` (map allowed level → request object), and optional `thinkingLevels` inside each `models` entry (same map). Unknown level keys, structural nulls, wrong types, duplicate JSON keys, and reserved request fields in overlays are config errors. All defined overlays are validated before provider calls, including unused models/levels.
+- **TL3 — Request overlays:** Per-level maps contain only request extensions; headers and connection settings are unaffected. Effective request merge order is global base request → exact-model base request → global selected-level request → exact-model selected-level request, using existing object/array/scalar/null merge semantics. A selected level with no matching overlay leaves the base request unchanged; no selected level means no overlay is applied.
+- **TL4 — Application:** The selected level applies to every LLM call: review; eval execution and judge; trigger; compare current/baseline sides and judge. Execution and judge model overrides use their own exact-model level overlays. Caller-provided customization values are not mutated.
+- **TL5 — Cache and compatibility:** Review cache keys continue to hash the canonical effective request after thinking overlays; API keys remain excluded. With no selected level and no overlays, all existing requests, outputs, cache behavior, and exit contracts remain unchanged.
+
+### Acceptance criteria
+
+| ID | Requirement | Observable criterion |
+|----|-------------|----------------------|
+| AC69 | TL1 | All four commands accept `--thinking-level`, env `SKILLVET_LLM_THINKING_LEVEL`, and config `thinkingLevel` with flag > env > config > unset precedence; invalid values exit `2` before provider calls; no Pi files are read. |
+| AC70 | TL2 | Strict config validation accepts the seven allowed levels and global/model `thinkingLevels` request maps, rejecting unknown levels, nulls, wrong types, and reserved request fields, including unused definitions. |
+| AC71 | TL3–TL4 | Global/model/level overlay merge order is deterministic and non-mutating; selected overlays reach execution/judge/side requests for all four commands; unset/no-match behavior preserves base requests. |
+| AC72 | TL5 | Review cache hits/misses follow the effective request after thinking overlays and continue excluding API keys; default behavior remains unchanged. |
+
+**Glossary:** Thinking level is a selected lowercase level name; a thinking overlay is the selected level's request extension map at global or model scope. Assumptions A106–A114 apply.

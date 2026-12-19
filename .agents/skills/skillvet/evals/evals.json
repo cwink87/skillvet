@@ -233,6 +233,37 @@
           "value": "(?i)cache key|cache-key"
         }
       ]
+    },
+    {
+      "id": "thinking-level-overlays",
+      "prompt": "How do thinking levels work in skillvet LLM commands? Cover the flag/env/config surface, allowed level names, overlay merge order, and whether Pi files or defaults are used.",
+      "expected_output": "Select a level with --thinking-level or SKILLVET_LLM_THINKING_LEVEL, or config thinkingLevel (flag > env > config; unset means no overlay). Allowed exact lowercase levels are off, minimal, low, medium, high, xhigh, max. Config thinkingLevels maps at global and per-model scope supply request extensions. Effective request merge order is base global -> base model -> global selected-level -> model selected-level, with headers unchanged; a selected level without an overlay leaves the base request unchanged. Overlays apply to execution and judge calls and effective review cache keys. No Pi import/runtime, ~/.pi reading, or implicit thinking default is used.",
+      "assertions": [
+        {
+          "type": "contains",
+          "value": "--thinking-level"
+        },
+        {
+          "type": "contains",
+          "value": "SKILLVET_LLM_THINKING_LEVEL"
+        },
+        {
+          "type": "contains",
+          "value": "thinkingLevels"
+        },
+        {
+          "type": "contains",
+          "value": "xhigh"
+        },
+        {
+          "type": "regex",
+          "value": "(?i)base global|merge order"
+        },
+        {
+          "type": "regex",
+          "value": "(?i)no pi|pi import|~/.pi"
+        }
+      ]
     }
   ]
 }

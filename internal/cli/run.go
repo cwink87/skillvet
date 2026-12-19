@@ -312,6 +312,7 @@ Environment fallbacks:
   SKILLVET_LLM_API_KEY        API key (prefer --api-key-file)
   SKILLVET_LLM_CONFIG         path to LLM configuration JSON
   SKILLVET_LLM_TIMEOUT        provider request timeout duration
+  SKILLVET_LLM_THINKING_LEVEL thinking level (off|minimal|low|medium|high|xhigh|max)
 
 Exit codes:
   0  all eval cases passed
@@ -344,11 +345,13 @@ Documentation and issues: ` + docsURL,
 			timeout, _ := cmd.Flags().GetDuration("timeout")
 			timeoutSet := cmd.Flags().Changed("timeout")
 			configPath, _ := cmd.Flags().GetString("llm-config")
+			thinkingLevel, _ := cmd.Flags().GetString("thinking-level")
+			thinkingLevelSet := cmd.Flags().Changed("thinking-level")
 			runs, _ := cmd.Flags().GetInt("runs")
 			passThreshold, _ := cmd.Flags().GetFloat64("pass-threshold")
 			paired, _ := cmd.Flags().GetBool("paired")
 			allowVerifyScripts, _ := cmd.Flags().GetBool("allow-verify-scripts")
-			return runEval(args[0], opts, jsonOut, quiet, noColor, evalsPath, baseURL, model, judgeModel, apiKeyFile, timeout, timeoutSet, configPath, runs, passThreshold, paired, allowVerifyScripts)
+			return runEval(args[0], opts, jsonOut, quiet, noColor, evalsPath, baseURL, model, judgeModel, apiKeyFile, timeout, timeoutSet, configPath, thinkingLevel, thinkingLevelSet, runs, passThreshold, paired, allowVerifyScripts)
 		},
 	}
 	cmd.Flags().String("evals", "", "Path to eval manifest JSON (default <path>/evals/evals.json)")
@@ -357,6 +360,7 @@ Documentation and issues: ` + docsURL,
 	cmd.Flags().String("judge-model", "", "Judge model name (defaults to execution model)")
 	cmd.Flags().String("api-key-file", "", "File containing the provider API key")
 	cmd.Flags().String("llm-config", "", "Path to LLM configuration JSON (default SKILLVET_LLM_CONFIG)")
+	cmd.Flags().String("thinking-level", "", "Thinking level (off|minimal|low|medium|high|xhigh|max)")
 	cmd.Flags().Duration("timeout", 60*time.Second, "Provider request timeout")
 	cmd.Flags().Int("runs", 1, "Number of runs per eval case")
 	cmd.Flags().Float64("pass-threshold", 1.0, "Case pass rate threshold (0 < T <= 1)")
@@ -365,7 +369,7 @@ Documentation and issues: ` + docsURL,
 	return cmd
 }
 
-func runEval(pathArg string, opts *Options, jsonOut, quiet, noColor bool, evalsPath, baseURL, model, judgeModel, apiKeyFile string, timeout time.Duration, timeoutSet bool, configPath string, runs int, passThreshold float64, paired, allowVerifyScripts bool) error {
+func runEval(pathArg string, opts *Options, jsonOut, quiet, noColor bool, evalsPath, baseURL, model, judgeModel, apiKeyFile string, timeout time.Duration, timeoutSet bool, configPath, thinkingLevel string, thinkingLevelSet bool, runs int, passThreshold float64, paired, allowVerifyScripts bool) error {
 	if runs < 1 {
 		_, _ = fmt.Fprintln(opts.Stderr, "error: --runs must be at least 1")
 		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillvet eval --help' for more information.")
@@ -376,7 +380,7 @@ func runEval(pathArg string, opts *Options, jsonOut, quiet, noColor bool, evalsP
 		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillvet eval --help' for more information.")
 		return &exitError{code: 2}
 	}
-	settings, err := resolveLLMCLI(opts, llmCLIFlags{ConfigPath: configPath, BaseURL: baseURL, Model: model, JudgeModel: judgeModel, Timeout: timeout, TimeoutSet: timeoutSet})
+	settings, err := resolveLLMCLI(opts, llmCLIFlags{ConfigPath: configPath, BaseURL: baseURL, Model: model, JudgeModel: judgeModel, Timeout: timeout, TimeoutSet: timeoutSet, ThinkingLevel: thinkingLevel, ThinkingLevelSet: thinkingLevelSet})
 	if err != nil {
 		return reportLLMConfigError(opts, "eval", err, jsonOut, func() {
 			writeEvalJSON(opts.Stdout, nil, runs > 1 || paired)
@@ -478,6 +482,7 @@ Environment fallbacks:
   SKILLVET_LLM_API_KEY    API key (prefer --api-key-file)
   SKILLVET_LLM_CONFIG     path to LLM configuration JSON
   SKILLVET_LLM_TIMEOUT    provider request timeout duration
+  SKILLVET_LLM_THINKING_LEVEL thinking level (off|minimal|low|medium|high|xhigh|max)
 
 Exit codes:
   0  all trigger cases passed
@@ -508,9 +513,11 @@ Documentation and issues: ` + docsURL,
 			timeout, _ := cmd.Flags().GetDuration("timeout")
 			timeoutSet := cmd.Flags().Changed("timeout")
 			configPath, _ := cmd.Flags().GetString("llm-config")
+			thinkingLevel, _ := cmd.Flags().GetString("thinking-level")
+			thinkingLevelSet := cmd.Flags().Changed("thinking-level")
 			runs, _ := cmd.Flags().GetInt("runs")
 			passThreshold, _ := cmd.Flags().GetFloat64("pass-threshold")
-			return runTrigger(args[0], opts, jsonOut, quiet, noColor, evalsPath, baseURL, model, apiKeyFile, timeout, timeoutSet, configPath, runs, passThreshold)
+			return runTrigger(args[0], opts, jsonOut, quiet, noColor, evalsPath, baseURL, model, apiKeyFile, timeout, timeoutSet, configPath, thinkingLevel, thinkingLevelSet, runs, passThreshold)
 		},
 	}
 	cmd.Flags().String("evals", "", "Path to trigger manifest JSON (default <path>/evals/triggers.json)")
@@ -518,13 +525,14 @@ Documentation and issues: ` + docsURL,
 	cmd.Flags().String("model", "", "Model name")
 	cmd.Flags().String("api-key-file", "", "File containing the provider API key")
 	cmd.Flags().String("llm-config", "", "Path to LLM configuration JSON (default SKILLVET_LLM_CONFIG)")
+	cmd.Flags().String("thinking-level", "", "Thinking level (off|minimal|low|medium|high|xhigh|max)")
 	cmd.Flags().Duration("timeout", 60*time.Second, "Provider request timeout")
 	cmd.Flags().Int("runs", 1, "Number of runs per trigger case")
 	cmd.Flags().Float64("pass-threshold", 0.5, "Trigger rate threshold (0 < T <= 1)")
 	return cmd
 }
 
-func runTrigger(pathArg string, opts *Options, jsonOut, quiet, noColor bool, evalsPath, baseURL, model, apiKeyFile string, timeout time.Duration, timeoutSet bool, configPath string, runs int, passThreshold float64) error {
+func runTrigger(pathArg string, opts *Options, jsonOut, quiet, noColor bool, evalsPath, baseURL, model, apiKeyFile string, timeout time.Duration, timeoutSet bool, configPath, thinkingLevel string, thinkingLevelSet bool, runs int, passThreshold float64) error {
 	if runs < 1 {
 		_, _ = fmt.Fprintln(opts.Stderr, "error: --runs must be at least 1")
 		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillvet trigger --help' for more information.")
@@ -535,7 +543,7 @@ func runTrigger(pathArg string, opts *Options, jsonOut, quiet, noColor bool, eva
 		_, _ = fmt.Fprintln(opts.Stderr, "Run 'skillvet trigger --help' for more information.")
 		return &exitError{code: 2}
 	}
-	settings, err := resolveLLMCLI(opts, llmCLIFlags{ConfigPath: configPath, BaseURL: baseURL, Model: model, Timeout: timeout, TimeoutSet: timeoutSet})
+	settings, err := resolveLLMCLI(opts, llmCLIFlags{ConfigPath: configPath, BaseURL: baseURL, Model: model, Timeout: timeout, TimeoutSet: timeoutSet, ThinkingLevel: thinkingLevel, ThinkingLevelSet: thinkingLevelSet})
 	if err != nil {
 		return reportLLMConfigError(opts, "trigger", err, jsonOut, func() { writeTriggerJSON(opts.Stdout, nil) })
 	}
@@ -622,6 +630,7 @@ Environment fallbacks:
   SKILLVET_LLM_API_KEY        API key (prefer --api-key-file)
   SKILLVET_LLM_CONFIG         path to LLM configuration JSON
   SKILLVET_LLM_TIMEOUT        provider request timeout duration
+  SKILLVET_LLM_THINKING_LEVEL thinking level (off|minimal|low|medium|high|xhigh|max)
 
 Exit codes:
   0  comparison ran without case errors
@@ -651,7 +660,9 @@ Documentation and issues: ` + docsURL,
 			timeout, _ := cmd.Flags().GetDuration("timeout")
 			timeoutSet := cmd.Flags().Changed("timeout")
 			configPath, _ := cmd.Flags().GetString("llm-config")
-			return runCompare(args[0], args[1], opts, jsonOut, quiet, noColor, evalsPath, baseURL, model, judgeModel, apiKeyFile, timeout, timeoutSet, configPath)
+			thinkingLevel, _ := cmd.Flags().GetString("thinking-level")
+			thinkingLevelSet := cmd.Flags().Changed("thinking-level")
+			return runCompare(args[0], args[1], opts, jsonOut, quiet, noColor, evalsPath, baseURL, model, judgeModel, apiKeyFile, timeout, timeoutSet, configPath, thinkingLevel, thinkingLevelSet)
 		},
 	}
 	cmd.Flags().String("evals", "", "Path to eval manifest JSON (default <current>/evals/evals.json)")
@@ -660,12 +671,13 @@ Documentation and issues: ` + docsURL,
 	cmd.Flags().String("judge-model", "", "Judge model name (defaults to execution model)")
 	cmd.Flags().String("api-key-file", "", "File containing the provider API key")
 	cmd.Flags().String("llm-config", "", "Path to LLM configuration JSON (default SKILLVET_LLM_CONFIG)")
+	cmd.Flags().String("thinking-level", "", "Thinking level (off|minimal|low|medium|high|xhigh|max)")
 	cmd.Flags().Duration("timeout", 60*time.Second, "Provider request timeout")
 	return cmd
 }
 
-func runCompare(currentPath, baselinePath string, opts *Options, jsonOut, quiet, noColor bool, evalsPath, baseURL, model, judgeModel, apiKeyFile string, timeout time.Duration, timeoutSet bool, configPath string) error {
-	settings, err := resolveLLMCLI(opts, llmCLIFlags{ConfigPath: configPath, BaseURL: baseURL, Model: model, JudgeModel: judgeModel, Timeout: timeout, TimeoutSet: timeoutSet})
+func runCompare(currentPath, baselinePath string, opts *Options, jsonOut, quiet, noColor bool, evalsPath, baseURL, model, judgeModel, apiKeyFile string, timeout time.Duration, timeoutSet bool, configPath, thinkingLevel string, thinkingLevelSet bool) error {
+	settings, err := resolveLLMCLI(opts, llmCLIFlags{ConfigPath: configPath, BaseURL: baseURL, Model: model, JudgeModel: judgeModel, Timeout: timeout, TimeoutSet: timeoutSet, ThinkingLevel: thinkingLevel, ThinkingLevelSet: thinkingLevelSet})
 	if err != nil {
 		return reportLLMConfigError(opts, "compare", err, jsonOut, func() {
 			writeCompareEmptyJSON(opts.Stdout, currentPath, baselinePath)
@@ -741,6 +753,7 @@ Environment fallbacks:
   SKILLVET_LLM_API_KEY    API key (prefer --api-key-file)
   SKILLVET_LLM_CONFIG     path to LLM configuration JSON
   SKILLVET_LLM_TIMEOUT    provider request timeout duration
+  SKILLVET_LLM_THINKING_LEVEL thinking level (off|minimal|low|medium|high|xhigh|max)
 
 Exit codes:
   0  review ran successfully (findings allowed)
@@ -772,7 +785,9 @@ Documentation and issues: ` + docsURL,
 			timeout, _ := cmd.Flags().GetDuration("timeout")
 			timeoutSet := cmd.Flags().Changed("timeout")
 			configPath, _ := cmd.Flags().GetString("llm-config")
-			return runReview(args[0], opts, jsonOut, quiet, noColor, strict, noCache, baseURL, model, apiKeyFile, timeout, timeoutSet, configPath)
+			thinkingLevel, _ := cmd.Flags().GetString("thinking-level")
+			thinkingLevelSet := cmd.Flags().Changed("thinking-level")
+			return runReview(args[0], opts, jsonOut, quiet, noColor, strict, noCache, baseURL, model, apiKeyFile, timeout, timeoutSet, configPath, thinkingLevel, thinkingLevelSet)
 		},
 	}
 	cmd.Flags().Bool("strict", false, "Exit 1 if any review finding is emitted")
@@ -780,13 +795,14 @@ Documentation and issues: ` + docsURL,
 	cmd.Flags().String("model", "", "Provider model name")
 	cmd.Flags().String("api-key-file", "", "File containing the provider API key")
 	cmd.Flags().String("llm-config", "", "Path to LLM configuration JSON (default SKILLVET_LLM_CONFIG)")
+	cmd.Flags().String("thinking-level", "", "Thinking level (off|minimal|low|medium|high|xhigh|max)")
 	cmd.Flags().Duration("timeout", 60*time.Second, "Provider request timeout")
 	cmd.Flags().Bool("no-cache", false, "Disable review response cache")
 	return cmd
 }
 
-func runReview(pathArg string, opts *Options, jsonOut, quiet, noColor, strict, noCache bool, baseURL, model, apiKeyFile string, timeout time.Duration, timeoutSet bool, configPath string) error {
-	settings, err := resolveLLMCLI(opts, llmCLIFlags{ConfigPath: configPath, BaseURL: baseURL, Model: model, Timeout: timeout, TimeoutSet: timeoutSet})
+func runReview(pathArg string, opts *Options, jsonOut, quiet, noColor, strict, noCache bool, baseURL, model, apiKeyFile string, timeout time.Duration, timeoutSet bool, configPath, thinkingLevel string, thinkingLevelSet bool) error {
+	settings, err := resolveLLMCLI(opts, llmCLIFlags{ConfigPath: configPath, BaseURL: baseURL, Model: model, Timeout: timeout, TimeoutSet: timeoutSet, ThinkingLevel: thinkingLevel, ThinkingLevelSet: thinkingLevelSet})
 	if err != nil {
 		return reportLLMConfigError(opts, "review", err, jsonOut, func() { writeReviewJSON(opts.Stdout, nil) })
 	}

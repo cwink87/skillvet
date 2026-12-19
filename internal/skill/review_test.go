@@ -900,3 +900,45 @@ func TestLC12_ReviewCache_Isolation(t *testing.T) {
 		}
 	})
 }
+
+func TestTL5_ReviewCacheThinkingLevels(t *testing.T) {
+	dir := makeSkill(t, "my-skill", "---\nname: my-skill\ndescription: \"Extract PDFs.\"\n---\nBody\n")
+	content := findingsContent(reviewFinding("body-sections", "warning", "medium", "e", "s"))
+	server := newReviewServer(t, func(call int, req reviewRequest) (int, string) {
+		return http.StatusOK, chatEnvelope(content)
+	})
+	opts := reviewOpts(server.URL)
+	opts.CacheDir = t.TempDir()
+	opts.Customization = skill.LLMRequestCustomization{
+		ThinkingLevel: "high",
+		ThinkingLevels: map[string]map[string]any{
+			"high": {"provider": map[string]any{"sort": "high"}},
+			"low":  {"provider": map[string]any{"sort": "low"}},
+		},
+	}
+	if res := skill.Review(dir, opts); res.Error != "" || server.Calls != 1 {
+		t.Fatalf("first high review: %+v calls=%d", res, server.Calls)
+	}
+	if res := skill.Review(dir, opts); res.Error != "" || server.Calls != 1 {
+		t.Fatalf("repeated high review should hit cache: %+v calls=%d", res, server.Calls)
+	}
+	low := opts
+	low.Customization.ThinkingLevel = "low"
+	if res := skill.Review(dir, low); res.Error != "" || server.Calls != 2 {
+		t.Fatalf("low overlay must miss high cache: %+v calls=%d", res, server.Calls)
+	}
+	if res := skill.Review(dir, opts); res.Error != "" || server.Calls != 2 {
+		t.Fatalf("high review should hit its existing cache entry: %+v calls=%d", res, server.Calls)
+	}
+	// A selected level with no matching overlay has the same effective request as base.
+	base := opts
+	base.Customization = skill.LLMRequestCustomization{}
+	if res := skill.Review(dir, base); res.Error != "" || server.Calls != 3 {
+		t.Fatalf("base review misses: %+v calls=%d", res, server.Calls)
+	}
+	noOverlay := opts
+	noOverlay.Customization = skill.LLMRequestCustomization{ThinkingLevel: "off"}
+	if res := skill.Review(dir, noOverlay); res.Error != "" || server.Calls != 3 {
+		t.Fatalf("selected level without overlay should share effective-request cache with base: %+v calls=%d", res, server.Calls)
+	}
+}

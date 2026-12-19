@@ -245,3 +245,223 @@ func TestLC2_CustomizationEffectiveSelectionAndMerge(t *testing.T) {
 		t.Fatalf("model headers were mutated: %#v", customization.Models["test-model"].Headers)
 	}
 }
+
+func TestTL2_ThinkingLevelValidation(t *testing.T) {
+	validLevels := []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
+	for _, level := range validLevels {
+		if err := validateLLMRequestCustomization(LLMRequestCustomization{ThinkingLevel: level}); err != nil {
+			t.Fatalf("level %q should be valid: %v", level, err)
+		}
+		if err := validateLLMRequestCustomization(LLMRequestCustomization{
+			ThinkingLevel:  level,
+			ThinkingLevels: map[string]map[string]any{level: {"extra": true}},
+		}); err != nil {
+			t.Fatalf("overlay for level %q should be valid: %v", level, err)
+		}
+	}
+
+	tests := []struct {
+		name          string
+		customization LLMRequestCustomization
+		wantErr       string
+	}{
+		{
+			name:          "uppercase level rejected",
+			customization: LLMRequestCustomization{ThinkingLevel: "HIGH"},
+			wantErr:       "thinking level must be one of",
+		},
+		{
+			name:          "unknown level rejected",
+			customization: LLMRequestCustomization{ThinkingLevel: "ultra"},
+			wantErr:       "thinking level must be one of",
+		},
+		{
+			name:          "whitespace level rejected",
+			customization: LLMRequestCustomization{ThinkingLevel: " "},
+			wantErr:       "thinking level must be one of",
+		},
+		{
+			name: "global unknown overlay key",
+			customization: LLMRequestCustomization{ThinkingLevels: map[string]map[string]any{
+				"turbo": {"x": 1},
+			}},
+			wantErr: `global thinking level "turbo" is not supported`,
+		},
+		{
+			name: "global null overlay",
+			customization: LLMRequestCustomization{ThinkingLevels: map[string]map[string]any{
+				"high": nil,
+			}},
+			wantErr: `global thinking level "high" request must be an object`,
+		},
+		{
+			name: "global reserved field in overlay",
+			customization: LLMRequestCustomization{ThinkingLevels: map[string]map[string]any{
+				"high": {"temperature": 1},
+			}},
+			wantErr: `global thinking level "high" request field "temperature" is reserved`,
+		},
+		{
+			name: "model unknown overlay key",
+			customization: LLMRequestCustomization{Models: map[string]LLMModelRequestCustomization{
+				"m": {ThinkingLevels: map[string]map[string]any{"turbo": {"x": 1}}},
+			}},
+			wantErr: `model "m" thinking level "turbo" is not supported`,
+		},
+		{
+			name: "model null overlay",
+			customization: LLMRequestCustomization{Models: map[string]LLMModelRequestCustomization{
+				"m": {ThinkingLevels: map[string]map[string]any{"low": nil}},
+			}},
+			wantErr: `model "m" thinking level "low" request must be an object`,
+		},
+		{
+			name: "model reserved field in overlay",
+			customization: LLMRequestCustomization{Models: map[string]LLMModelRequestCustomization{
+				"m": {ThinkingLevels: map[string]map[string]any{"low": {"model": "x"}}},
+			}},
+			wantErr: `model "m" thinking level "low" request field "model" is reserved`,
+		},
+		{
+			name: "unused model overlay still validated",
+			customization: LLMRequestCustomization{
+				ThinkingLevel: "high",
+				Models: map[string]LLMModelRequestCustomization{
+					"unused": {ThinkingLevels: map[string]map[string]any{"high": {"stream": true}}},
+				},
+			},
+			wantErr: `model "unused" thinking level "high" request field "stream" is reserved`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateLLMRequestCustomization(tt.customization)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("expected error containing %q, got %v", tt.wantErr, err)
+			}
+		})
+	}
+}
+
+func TestTL3_ThinkingOverlayMerge(t *testing.T) {
+	customization := LLMRequestCustomization{
+		Headers: map[string]string{"X-Title": "base"},
+		Request: map[string]any{
+			"provider": map[string]any{"sort": "price", "allow_fallbacks": true},
+			"plugins":  []any{map[string]any{"id": "base-global"}},
+		},
+		ThinkingLevel: "high",
+		ThinkingLevels: map[string]map[string]any{
+			"high": {
+				"provider":     map[string]any{"zdr": true},
+				"plugins":      []any{map[string]any{"id": "level-global"}},
+				"global_level": true,
+			},
+			"low": {
+				"global_low": true,
+			},
+		},
+		Models: map[string]LLMModelRequestCustomization{
+			"exec": {
+				Request: map[string]any{
+					"provider":        map[string]any{"sort": "throughput"},
+					"plugins":         []any{map[string]any{"id": "base-model"}},
+					"base_model_only": true,
+				},
+				ThinkingLevels: map[string]map[string]any{
+					"high": {
+						"provider":      map[string]any{"sort": "quality"},
+						"plugins":       []any{map[string]any{"id": "level-model"}},
+						"model_level":   true,
+						"model_headers": nil,
+					},
+					"low": {
+						"model_low": true,
+					},
+				},
+			},
+		},
+	}
+
+	headers, request, err := resolveLLMRequestCustomization(customization, "exec")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(headers, map[string]string{"X-Title": "base"}) {
+		t.Fatalf("thinking level must not change headers: %#v", headers)
+	}
+	want := map[string]any{
+		"provider": map[string]any{
+			"sort":            "quality",
+			"allow_fallbacks": true,
+			"zdr":             true,
+		},
+		"plugins":         []any{map[string]any{"id": "level-model"}},
+		"base_model_only": true,
+		"global_level":    true,
+		"model_level":     true,
+		"model_headers":   nil,
+	}
+	if !reflect.DeepEqual(request, want) {
+		t.Fatalf("unexpected merged thinking request: got %#v want %#v", request, want)
+	}
+	// Mutating the resolved value must not mutate the source overlays.
+	request["provider"].(map[string]any)["sort"] = "mutated"
+	request["plugins"].([]any)[0].(map[string]any)["id"] = "mutated"
+	request["extra"] = "mutated"
+	if customization.ThinkingLevels["high"]["provider"].(map[string]any)["zdr"] != true {
+		t.Fatalf("global overlay was mutated: %#v", customization.ThinkingLevels)
+	}
+	if customization.Models["exec"].ThinkingLevels["high"]["plugins"].([]any)[0].(map[string]any)["id"] != "level-model" {
+		t.Fatalf("model overlay was mutated: %#v", customization.Models["exec"].ThinkingLevels)
+	}
+
+	t.Run("selected level with no overlay leaves base request", func(t *testing.T) {
+		noOverlay := customization
+		noOverlay.ThinkingLevel = "off"
+		_, req, err := resolveLLMRequestCustomization(noOverlay, "exec")
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantBase := map[string]any{
+			"provider":        map[string]any{"sort": "throughput", "allow_fallbacks": true},
+			"plugins":         []any{map[string]any{"id": "base-model"}},
+			"base_model_only": true,
+		}
+		if !reflect.DeepEqual(req, wantBase) {
+			t.Fatalf("no-overlay level should use base request: got %#v want %#v", req, wantBase)
+		}
+	})
+
+	t.Run("unset level applies no overlay", func(t *testing.T) {
+		unset := customization
+		unset.ThinkingLevel = ""
+		_, req, err := resolveLLMRequestCustomization(unset, "exec")
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantBase := map[string]any{
+			"provider":        map[string]any{"sort": "throughput", "allow_fallbacks": true},
+			"plugins":         []any{map[string]any{"id": "base-model"}},
+			"base_model_only": true,
+		}
+		if !reflect.DeepEqual(req, wantBase) {
+			t.Fatalf("unset level should use base request: got %#v want %#v", req, wantBase)
+		}
+	})
+
+	t.Run("low level merges global then model", func(t *testing.T) {
+		low := customization
+		low.ThinkingLevel = "low"
+		_, req, err := resolveLLMRequestCustomization(low, "exec")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if req["global_low"] != true || req["model_low"] != true {
+			t.Fatalf("low level merge missing fields: %#v", req)
+		}
+		if req["global_level"] != nil || req["model_level"] != nil {
+			t.Fatalf("high-level fields leaked into low: %#v", req)
+		}
+	})
+}

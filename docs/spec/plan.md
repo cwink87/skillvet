@@ -735,3 +735,28 @@
 - `mise exec -- golangci-lint run`
 - `mise run test && mise run lint && mise run build`
 - `git status --porcelain`
+
+---
+
+## Follow-up 12 — Thinking level support (Phase 4, Pi runtime skipped)
+
+**Scope:** implement TL1–TL5 / AC69–AC72 only. No Pi importer, `--from-pi`/`--pi-models`, `~/.pi` reading, provider-specific thinking fields, or implicit default level.
+
+**Declared file scope:** `internal/skill/{llm.go,llm_test.go,review_test.go,eval_test.go,trigger_test.go,compare_test.go}`, `internal/cli/{llm_config.go,llm_config_test.go,run.go,run_test.go}`, `README.md`, `NOTES.md`, `.agents/skills/skillvet/{SKILL.md,references/llm-config.md,references/commands.md,evals/evals.json}`, and `docs/spec/{behavioral-spec,clarification-log,context-map,intent-brief,plan,audit-log}.md`.
+
+### Task P12-A — Core thinking overlays (TL2–TL3, AC70–AC71)
+
+**Tests first (`internal/skill/llm_test.go`, must fail before implementation):** allowed-level validation; unknown/non-lowercase levels rejected; global/model level map validation including reserved fields and unused entries; merge order global base → model base → global level → model level; nested object/array/scalar/null precedence; selected level with no overlay/no level leaves base unchanged; no caller mutation; cache-key effect via existing effective request tests.
+
+**Implementation:** extend `LLMRequestCustomization`/`LLMModelRequestCustomization` with thinking level and overlay maps; validate all levels/overlays before requests; extend `resolveLLMRequestCustomization` with deterministic overlay application.
+
+### Task P12-B — Config and CLI surface (TL1–TL5, AC69–AC72)
+
+**Tests first (`internal/cli/llm_config_test.go`, `internal/cli/run_test.go`, command skill tests):** strict JSON parsing for `thinkingLevel`/`thinkingLevels`/model `thinkingLevels`; validation errors and no provider calls; flag/env/config precedence and invalid level exit `2`; `--thinking-level`/env help; all four commands receive global/model overlays on execution and judge/side calls; review cache miss on effective request change and hit on unchanged; unset behavior and non-LLM commands unchanged.
+
+**Implementation:** parse and resolve thinking fields in `llm_config.go`; add `--thinking-level` and help env text to all four commands in `run.go`; pass selected customization to skill options; keep config error JSON/exit contracts; ensure review cache key uses effective request.
+
+### Task P12-C — Documentation and verification
+
+- Update README, NOTES Phase 4 scope/check-implementation state, skill docs/reference/eval case, and audit log with approvals, TDD evidence, inventory, verification, and measurements.
+- Run `mise exec -- go test -count=1 ./...`, `go vet ./...`, `go build ./...`, `golangci-lint run`, `mise run test`, `mise run lint`, `mise run build`, skill validate/lint/eval, `git diff --check`, and `git status --porcelain`.
